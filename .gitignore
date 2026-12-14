@@ -1,0 +1,29 @@
+# 构建产物和本机注册信息
+node_modules/
+dist/
+release/
+native/bin/
+*.exe
+*.zip
+
+# 本地开发配置和密钥
+.env
+.env.*
+.npmrc
+*.pem
+*.pfx
+*.key
+*.log
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 个人资料和浏览器测试输出
+private/
+*.pdf
+*.doc
+*.docx
+!tests/fixtures/sample.docx
+test-results/
+playwright-report/
