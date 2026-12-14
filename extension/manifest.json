@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "网申简历助手",
+  "version": "0.1.4",
+  "description": "维护本地求职档案，一键填写当前网申页面。",
+  "permissions": ["activeTab", "scripting", "storage", "sidePanel", "nativeMessaging"],
+  "background": { "service_worker": "background.js" },
+  "action": {
+    "default_title": "网申简历助手",
+    "default_icon": "icon.png"
+  },
+  "icons": { "128": "icon.png" },
+  "side_panel": { "default_path": "panel.html" },
+  "options_ui": { "page": "archive.html", "open_in_tab": true }
+}

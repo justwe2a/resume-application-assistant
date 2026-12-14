@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>测试网申教育经历</title>
+  <style>
+    body { font: 16px/1.4 sans-serif; padding: 20px; }
+    .aui-form-item { margin: 10px; display: flex; gap: 15px; }
+    .aui-form-item__label { width: 185px; }
+    .aui-select { display: inline-block; }
+    .aui-input__suffix, .aui-select-dropdown__item { cursor: pointer; }
+    .aui-select-dropdown { background: white; border: 1px solid gray; width: 150px; }
+  </style>
+</head>
+<body>
+  <div class="step-container">
+    <div class="step-header"><div class="step-header-title">教育经历</div></div>
+    <div class="modules"></div>
+  </div>
+  <script>
+    const item = (label, control, required = true) => `
+      <div class="aui-form-item ${required ? 'is-required' : ''}">
+        <label class="aui-form-item__label">${label}</label><div class="aui-form-item__content">${control}</div>
+      </div>`;
+    const date = (id, placeholder, value = '') => `<div class="picker aui-tooltip"><span class="aui-popover-wrapper">
+      <span class="input"><input type="text" id="${id}" placeholder="${placeholder}" value="${value}"></span>
+      </span></div>`;
+    const select = (id, value = '', options = '') => `<div class="aui-select aui-select__filterable" data-options="${options}">
+      <span class="aui-input-display-only"><input class="aui-input__inner" readonly id="${id}" value="${value}" placeholder="请选择"></span>
+      <span class="aui-input__suffix"><span class="aui-select__caret">⌄</span></span></div>`;
+    const modules = document.querySelector('.modules');
+    modules.innerHTML = [
+      { n: 1, school: '远山大学', major: '计算机科学与技术', level: '大学本科' },
+      { n: 2, school: '海湾理工大学', major: '软件工程', level: '' },
+    ].map(({ n, school, major, level }) => `<div class="module-container educationExperienceModule">
+      <div class="module-header"><div class="module-header-title">教育经历-${n}</div></div><form class="aui-form">
+        ${item('入学时间', date('start-'+n, '入学时间', '2022-09'))}
+        ${item('毕业或预计毕业时间', date('end-'+n, '获得毕业证或学位证时间'))}
+        ${item('毕业院校所在国家/地区', select('country-'+n)+select('region-'+n)+select('city-'+n))}
+        ${item('毕业院校', select('school-'+n, school))}
+        ${item('专业', select('major-'+n, major))}
+        ${item('就读院系', '<input placeholder="请填写院系完整中文名称">')}
+        ${item('学历', select('level-'+n, level, '大学本科|硕士|博士'))}
+        ${item('学习成绩排名', select('rank-'+n))}
+        ${item('是否学生干部', '<div class="aui-radio-group"><label><input type="radio" name="cadre" value="1">是</label><label><input type="radio" name="cadre" value="0">否</label></div>')}
+        <button type="submit">保存</button></form></div>`).join('');
+    for (const node of document.querySelectorAll('.picker input')) {
+      node.addEventListener('blur', () => {
+        if (/^\d{4}-\d{2}$/.test(node.value)) node.dataset.committed = node.value;
+        else node.value = '';
+      });
+    }
+    for (const widget of document.querySelectorAll('.aui-select')) {
+      let menu;
+      const input = widget.querySelector('input');
+      const caret = widget.querySelector('.aui-select__caret');
+      const close = () => { menu?.remove(); menu = undefined; caret.classList.remove('is-reverse'); input.readOnly = true; };
+      widget.addEventListener('click', () => {
+        if (menu) { close(); return; }
+        input.readOnly = false;
+        caret.classList.add('is-reverse');
+        menu = document.createElement('ul');
+        menu.classList.add('aui-select-dropdown', 'aui-popper');
+        for (const label of (widget.dataset.options || '').split('|').filter(Boolean)) {
+          const row = document.createElement('li');
+          row.classList.add('aui-select-dropdown__item');
+          row.textContent = label;
+          row.addEventListener('click', () => { input.value = label; input.dataset.committed = label; close(); });
+          menu.append(row);
+        }
+        document.body.append(menu);
+      });
+    }
+    window.submissions = 0;
+    for (const form of document.forms) form.addEventListener('submit', event => { event.preventDefault(); window.submissions++; });
+  </script>
+</body>
+</html>

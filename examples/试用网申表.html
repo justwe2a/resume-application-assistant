@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>试用网申表 · 简历助手</title>
+  <style>
+    body { font:16px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif; margin:36px auto; max-width:640px; padding:0 18px; color:#193142; }
+    section { margin-top:24px; } label { display:block; margin:9px 0; } fieldset { margin:12px 0; border:1px solid #bdcdd4; }
+    input, select, textarea { font:inherit; padding:5px; max-width:96%; } input[type="text"], input[type="email"],textarea { width:250px; }
+    [role="listbox"] { border:1px solid #bdcdd4; list-style:none; padding:4px; width:250px; } [role="option"] { cursor:pointer; }
+  </style>
+</head>
+<body>
+  <h1>试用网申表</h1><p>这是本地试用页面。可以先在扩展导入随附的试用简历。</p>
+  <form>
+    <section><h2>基本信息</h2>
+      <label>姓名 <input id="name" autocomplete="name" required></label>
+      <label>手机号码 <input id="phone" type="tel" autocomplete="tel" required></label>
+      <label>邮箱 <input id="email" type="email" autocomplete="email" required></label>
+      <label>现居城市 <input id="city"></label>
+    </section>
+    <section><h2>教育经历</h2>
+      <fieldset><legend>第一段</legend>
+        <label>学校 <input id="school" role="combobox" aria-controls="school-options" aria-expanded="false" required></label>
+        <ul id="school-options" role="listbox" hidden><li role="option">远山大学</li><li role="option">东岭学院</li></ul>
+        <label>专业 <input id="major" required></label>
+        <label>学历 <select id="education-level" required><option value="">请选择</option><option value="ba">大学本科</option><option value="ma">硕士研究生</option></select></label>
+        <label>入学时间 <input id="edu-start" type="month"></label>
+        <label>毕业时间 <input id="edu-end" type="month"></label>
+      </fieldset>
+      <fieldset><legend>第二段</legend>
+        <label>学校 <input id="school-2" required></label><label>专业 <input id="major-2" required></label>
+        <label>学历 <select id="education-level-2"><option value="">请选择</option><option value="ba">大学本科</option><option value="ma">硕士研究生</option></select></label>
+        <label>毕业时间 <input id="edu-end-2" type="month"></label>
+      </fieldset>
+    </section>
+    <section><h2>实习经历</h2>
+      <label>公司名称 <input id="company"></label><label>实习岗位 <input id="role"></label><label>实习内容 <textarea id="internship"></textarea></label>
+    </section>
+    <section><h2>项目经历</h2>
+      <label>项目名称 <input id="project"></label><label>项目描述 <textarea id="description"></textarea></label>
+    </section>
+    <section><h2>论文成果</h2>
+      <fieldset><legend>第 1 篇</legend>
+        <label>论文题目 <input id="paper-1"></label>
+        <label>期刊或会议 <input id="venue-1"></label>
+        <label>发表状态 <input id="status-1"></label>
+      </fieldset>
+      <fieldset><legend>第 2 篇</legend>
+        <label>论文题目 <input id="paper-2"></label>
+        <label>期刊或会议 <input id="venue-2"></label>
+        <label>发表状态 <input id="status-2"></label>
+      </fieldset>
+    </section>
+    <section><h2>专业技能</h2>
+      <label>专业技能 <textarea id="skills" rows="6" maxlength="500"></textarea></label>
+    </section>
+    <section><h2>补充信息</h2>
+      <label>到岗时间 <input id="available" type="date" required></label><label>附件简历 <input id="file" type="file"></label>
+      <label>紧急联系人姓名 <input id="emergency" autocomplete="name"></label>
+      <label><input type="checkbox" id="agreement" required>我已阅读隐私协议</label>
+    </section>
+  </form>
+  <script>
+    const school = document.querySelector('#school');
+    const list = document.querySelector('#school-options');
+    school.addEventListener('input', () => { list.hidden = !school.value; school.setAttribute('aria-expanded', String(!list.hidden)); });
+    list.addEventListener('click', event => {
+      if (event.target.getAttribute('role') !== 'option') return;
+      school.value = event.target.textContent;
+      school.dataset.selected = school.value;
+      school.setAttribute('aria-expanded', 'false');
+      list.hidden = true;
+    });
+    document.querySelector('form').addEventListener('submit', event => event.preventDefault());
+  </script>
+</body>
+</html>
