@@ -67,7 +67,30 @@ function recordHeader(line: string, kind: ExperienceKind) {
   if (explicit && [ 'school', 'company', 'name' ].includes(keys[kind][explicit])) return true;
   if (kind === 'education' && /^[^，。；;:：]{2,40}(?:大学|学院|研究院)(?:\s|[|｜,，]|$)/.test(line)) return true;
   const withoutDates = line.replace(dateRange, '').trim();
+  if (kind === 'internship' && companyRole.test(withoutDates) && dateRange.test(line)) return true;
   return dateRange.test(line) && /^[^。]{2,100}$/.test(withoutDates) && /[\p{L}]/u.test(withoutDates) && !explicit;
+}
+
+const companyRole = /^(.+(?:公司|集团|科技|实验室|研究院|研究所|中心))\s*[:：]\s*([^：:，。；]+)$/;
+const projectLabel = /^(?:实习项目|项目名称|项目名)\s*[:：]\s*(.+)$/;
+const projectIntro = /^项目(?:背景|介绍|概述|简介|描述|目标)\s*[:：]/;
+const projectLink = /https?:\/\/[^\s|｜，,）)]+/i;
+
+// A title can sit directly above the project introduction, or above a source/contest line.
+function projectHeading(lines: string[], index: number) {
+  const line = lines[index];
+  if (projectLabel.test(line)) return true;
+  const next = lines[index + 1] || '';
+  const dated = line.match(datedTitle);
+  if (!projectIntro.test(next)) {
+    if (!dated || !/[|｜]|^(?:GitHub|项目链接)\s*[:：]/i.test(next) || !projectIntro.test(lines[index + 2] || '')) return false;
+  }
+  // The contest/organization + repository line is metadata, not a second title.
+  if (!dated && /[|｜]|^GitHub\s*[:：]/i.test(line) && index && datedTitle.test(lines[index - 1])) return false;
+  const title = (dated?.[1] || line).split(/[|｜]/)[0].trim();
+  const prefix = title.split(/[:：]/)[0].trim();
+  return !!title && !keys.internship[prefix] && !keys.project[prefix] && !companyRole.test(title)
+    && !/[，。；;！？]|https?:\/\/|^(?:GitHub|项目背景|项目介绍|项目简介)\s*[:：]/i.test(title);
 }
 
 function internshipHeadline(first?: string, metadata?: string) {
@@ -80,7 +103,7 @@ function internshipHeadline(first?: string, metadata?: string) {
   if (!headline || !organization || keys.internship[first.split(/[:：]/)[0].trim()]) return undefined;
   const [, name, from, to] = headline;
   const dates = { startDate: normalizeDate(from), ...(to ? { endDate: normalizeDate(to) } : {}) };
-  const link = metadata.match(/https?:\/\/[^\s|｜，,）)]+/)?.[0];
+  const link = metadata.match(projectLink)?.[0];
   return { organization, dates, name, link };
 }
 
@@ -109,12 +132,22 @@ function parseBlock(lines: string[], kind: ExperienceKind, targeted = false): Va
       return;
     }
     if (index === 0 && !targeted) {
+      const dated = kind === 'project' && line.match(datedTitle);
       const range = line.match(dateRange);
       if (range) {
         values.startDate = normalizeDate(range[1]);
         values.endDate = normalizeDate(range[2]);
+      } else if (dated) {
+        values.startDate = normalizeDate(dated[2]);
       }
-      const bits = line.replace(dateRange, '').split(/\s*[|｜\t]\s*| {2,}/).map(part => part.trim()).filter(Boolean);
+      const header = dated ? dated[1] : line.replace(dateRange, '').trim();
+      const employer = kind === 'internship' && header.match(companyRole);
+      if (employer) {
+        values.company = employer[1].trim();
+        values.role = employer[2].trim();
+        return;
+      }
+      const bits = header.split(/\s*[|｜\t]\s*| {2,}/).map(part => part.trim()).filter(Boolean);
       if (bits[0]) values[titleKey] = bits[0];
       if (kind === 'education' && bits.length > 1) {
         for (const bit of bits.slice(1)) {
@@ -124,8 +157,16 @@ function parseBlock(lines: string[], kind: ExperienceKind, targeted = false): Va
         }
       }
       if (kind === 'internship' && bits[1]) values.role = bits[1];
-      if (kind === 'project' && bits[1]) values.role = bits[1];
+      if (kind === 'project') {
+        const link = header.match(projectLink)?.[0];
+        if (link) values.link = link;
+        if (bits[1] && !projectLink.test(bits[1])) values.role = bits[1];
+      }
       return;
+    }
+    if (kind === 'project' && index === 1 && !targeted && !values.link && /[|｜]|^GitHub\s*[:：]/i.test(line)) {
+      const link = line.match(projectLink)?.[0];
+      if (link) values.link = link;
     }
     if (kind !== 'education') {
       const version = kind === 'project' && line.match(/^(v\d+(?:\.\d+)*)\b\s*[：:，,、-]?\s*(.*)$/i);
@@ -148,7 +189,10 @@ function resumeSections(text: string) {
   for (const line of text.split(/\r?\n/).map(value => value.trim()).filter(Boolean)) {
     const heading = sectionHeading(line);
     if (heading) blocks.push({ section: heading.section, title: heading.title, lines: heading.rest ? [heading.rest] : [] });
-    else {
+    else if (blocks.at(-1)?.section === 'resumeNotes' && /^(?:荣誉|获奖|奖项)$/.test(blocks.at(-1)!.title)
+      && blocks.at(-2)?.section === 'education' && recordHeader(line, 'education') && dateRange.test(line)) {
+      blocks.push({ section: 'education', title: '', lines: [line] });
+    } else {
       const block = blocks.at(-1)!;
       block.lines.push(block.section === 'skills' || block.section === 'research' ? line : line.replace(/^[•●▪◦]\s*/, ''));
     }
@@ -179,7 +223,11 @@ export function localImport(text: string, target?: Entry): ImportDraft {
     }
     const records: string[][] = [[]];
     for (const [index, line] of lines.entries()) {
-      if (records.at(-1)!.length && (recordHeader(line, section) || (section === 'internship' && internshipHeadline(line, lines[index + 1])))) records.push([]);
+      const project = section !== 'education' && projectHeading(lines, index);
+      const startsRecord = section === 'internship'
+        ? internshipHeadline(line, lines[index + 1]) || (!project && recordHeader(line, section))
+        : project || recordHeader(line, section);
+      if (records.at(-1)!.length && startsRecord) records.push([]);
       records.at(-1)!.push(line);
     }
     for (const block of records) {
@@ -189,10 +237,11 @@ export function localImport(text: string, target?: Entry): ImportDraft {
         continue;
       }
       const groups: string[][] = [[]];
-      for (const line of block) {
-        const project = section === 'internship' && line.match(/^(?:实习项目|项目名称|项目名)\s*[:：]\s*(.+)$/);
-        if (project) groups.push([`项目名称：${project[1]}`]);
-        else groups.at(-1)!.push(line);
+      for (const [index, line] of block.entries()) {
+        if (section === 'internship' && index && projectHeading(block, index)) {
+          const label = line.match(projectLabel);
+          groups.push([label ? '项目名称：' + label[1] : line]);
+        } else groups.at(-1)!.push(line);
       }
       const values = parseBlock(groups[0], section);
       if (Object.keys(values).length) {
@@ -215,6 +264,61 @@ function cleanModelEntry(value: unknown, kind: Kind) {
   return values;
 }
 
+const normalized = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+
+// Use only projects with an explicit name or an introduction in the source.
+// Bare paragraphs guessed by the local parser do not override the model.
+function reconcileProjects(local: Incoming[], entries: Incoming[], candidates: Incoming[], exclude: (name: string) => boolean) {
+  const projects = local.filter(item => item.kind === 'project' && item.values.name
+    && item.source.split('\n').some(line => projectLabel.test(line) || projectIntro.test(line)));
+  const remaining = new Set(candidates);
+  for (const project of projects) {
+    const owner = project.parentId ? local.find(item => item.id === project.parentId) : undefined;
+    let parent: Incoming | undefined;
+    if (owner) {
+      if (!owner.values.company) continue;
+      const matches = entries.filter(item => item.kind === 'internship' && normalized(item.values.company || '') === normalized(owner.values.company));
+      const matchId = defaultDestination(owner, matches);
+      parent = matches.find(item => item.id === matchId);
+      if (!parent) {
+        // Do not turn a lab/contest credit into a new employer.
+        const explicit = /^(?:公司(?:名称)?|实习单位)\s*[:：]/.test(owner.source) || owner.values.role;
+        if (matches.length || !explicit) continue;
+        parent = owner;
+        entries.push(parent);
+      }
+    }
+    const name = normalized(project.values.name);
+    const aliases = new Set([name, name.split(':')[0], name.match(/\(([^()]+)\)$/)?.[1]]);
+    const unique = projects.filter(p => normalized(p.values.name) === name).length === 1;
+    const matches = [...remaining].filter(candidate => {
+      const title = normalized(candidate.values.name || '');
+      const sameLink = project.values.link && project.values.link === candidate.values.link;
+      if (!sameLink && (!title || !aliases.has(title))) return false;
+      return candidate.parentId === parent?.id || unique;
+    });
+    const values = { ...project.values };
+    for (const item of matches) {
+      remaining.delete(item);
+      for (const [key, value] of Object.entries(item.values)) if (!values[key]) values[key] = value;
+      const description = item.values.description;
+      if (description && normalized(description) === normalized(values.description.replace(projectIntro, ''))) {
+        values.description = description;
+      }
+    }
+    if (parent?.values.description && normalized(parent.values.description).includes(name)) {
+      if (owner?.values.description) parent.values.description = owner.values.description;
+      else delete parent.values.description;
+    }
+    entries.push(incoming('project', values, project.source, parent?.id));
+  }
+  for (const item of remaining) {
+    const name = normalized(item.values.name || '');
+    if (!item.parentId && name && exclude(name)) continue;
+    entries.push(item);
+  }
+}
+
 export function modelImport(data: unknown, source: string, target?: Entry): ImportDraft {
   const raw = asObject(data);
   if (target) return {
@@ -223,28 +327,28 @@ export function modelImport(data: unknown, source: string, target?: Entry): Impo
   };
   const local = localImport(source);
   const blocks = resumeSections(source);
-  const normalized = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
   const sourceText = (sections: Section[]) => normalized(blocks.filter(block => sections.includes(block.section)).flatMap(block => [block.title, ...block.lines]).join('\n'));
   const nonProjectText = sourceText(['research', 'skills', 'resumeNotes', 'internship']);
   const projectText = sourceText(['project']);
   const entries: Incoming[] = [];
+  const candidates: Incoming[] = [];
   for (const [section, kind] of [['education', 'education'], ['internships', 'internship'], ['projects', 'project']] as const) {
     for (const item of Array.isArray(raw[section]) ? raw[section] as unknown[] : []) {
       const object = asObject(item);
       const values = cleanModelEntry(object, kind);
       if (!Object.keys(values).length) continue;
-      const name = kind === 'project' ? normalized(values.name || '') : '';
-      if (name && nonProjectText.includes(name) && !projectText.includes(name)) continue;
       const parent = incoming(kind, values, evidenceFor(object.source, source));
-      entries.push(parent);
+      if (kind === 'project') candidates.push(parent);
+      else entries.push(parent);
       if (kind !== 'internship' || !Array.isArray(object.projects)) continue;
       for (const project of object.projects as unknown[]) {
         const child = asObject(project);
         const projectValues = cleanModelEntry(child, 'project');
-        if (Object.keys(projectValues).length) entries.push(incoming('project', projectValues, evidenceFor(child.source, source), parent.id));
+        if (Object.keys(projectValues).length) candidates.push(incoming('project', projectValues, evidenceFor(child.source, source), parent.id));
       }
     }
   }
+  reconcileProjects(local.entries, entries, candidates, name => nonProjectText.includes(name) && !projectText.includes(name));
   const personal = cleanValues(raw.personal, 'personal');
   for (const key of Object.keys(supplementLabels)) {
     delete personal[key];

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { localImport, modelImport, reviewKeys } from './import.ts';
-import { acceptImport, defaultDestination, isSupplement, kindLabels, proposedValues, supplementLabels, titleOf, type Entry, type ImportDraft, type Incoming, type Profile, type ReviewChoice, type Values } from './profile.ts';
+import { acceptImport, defaultDestination, isSupplement, kindLabels, missingProjectDraft, proposedValues, supplementLabels, titleOf, type Entry, type ImportDraft, type Incoming, type Profile, type ReviewChoice, type Values } from './profile.ts';
 import { preparePreview, providers, requestDraft, type Preferences, type Preview } from './ai.ts';
 import { Dialog, errorMessage, Icon } from './ui.tsx';
 
@@ -46,18 +46,27 @@ export function ImportDialog({ profile, target, initialDraft, preferences, onClo
 }) {
   const [text, setText] = useState('');
   const [sourceName, setSourceName] = useState('');
-  const [draft, setDraft] = useState(initialDraft);
+  const [fullDraft, setDraft] = useState(initialDraft);
   const [preview, setPreview] = useState<Preview>();
   const [status, setStatus] = useState('');
   const [failure, setFailure] = useState('');
-  const [overrides, setOverrides] = useState<Record<string, Partial<ReviewChoice>>>({});
+  const [projectsOnly, setProjectsOnly] = useState(false);
+  const [allEdits, setAllEdits] = useState<Record<string, Partial<ReviewChoice>>>({});
+  const [projectEdits, setProjectEdits] = useState<Record<string, Partial<ReviewChoice>>>({});
+  const overrides = projectsOnly ? projectEdits : allEdits;
+  const setOverrides = projectsOnly ? setProjectEdits : setAllEdits;
+  const missing = useMemo(() => fullDraft && !initialDraft && !target && profile.entries.length
+    ? missingProjectDraft(profile, fullDraft) : undefined, [fullDraft, initialDraft, target, profile]);
+  const draft = projectsOnly ? missing : fullDraft;
   const [personalOverride, setPersonalOverride] = useState<string[]>();
   const rows = useMemo(() => draft ? buildRows(profile, draft, overrides) : [], [profile, draft, overrides]);
-  const personalKeys = personalOverride ?? (draft ? reviewKeys('personal', profile.personal, draft.personal).filter(field => !profile.personal[field.key]).map(field => field.key) : []);
+  const personalKeys = projectsOnly ? [] : personalOverride ?? (draft ? reviewKeys('personal', profile.personal, draft.personal).filter(field => !profile.personal[field.key]).map(field => field.key) : []);
   const choices = Object.fromEntries(rows.map(({ item, destination, accepted }) => [item.id, { destination, accepted }]));
   const next = draft ? acceptImport(profile, draft, personalKeys, choices) : undefined;
+  const unresolved = rows.filter(row => !row.destination && (row.item.kind === 'project' ||
+    rows.some(child => child.item.parentId === row.item.id)));
   const changed = !!next && JSON.stringify(profile) !== JSON.stringify(next);
-  const showDraft = (newDraft: ImportDraft) => { setDraft(newDraft); setOverrides({}); setPersonalOverride(undefined); setFailure(''); };
+  const showDraft = (newDraft: ImportDraft) => { setDraft(newDraft); setProjectsOnly(false); setAllEdits({}); setProjectEdits({}); setPersonalOverride(undefined); setFailure(''); };
 
   async function openFile(file?: File) {
     if (!file) return;
@@ -124,7 +133,11 @@ export function ImportDialog({ profile, target, initialDraft, preferences, onClo
         <div className="split-actions"><button className="button secondary" disabled={!!status} onClick={() => { setFailure(''); setPreview(undefined); }}>返回</button><button className="button primary" disabled={!preview.text.trim() || !!status} onClick={() => void useModel()}>发送并解析</button></div>
       </>}
       {draft && <>
-        <p className="muted">勾选本次保存的内容。已有值和导入值会并排显示。</p>
+        {!!missing?.entries.length && <label className="supplement-review-title">
+          <input type="checkbox" checked={projectsOnly} onChange={event => setProjectsOnly(event.target.checked)}/>
+          只补录新项目（{missing.entries.filter(item => item.kind === 'project').length}）
+        </label>}
+        <p className="muted">{projectsOnly ? '仅新增下列项目，保留已有实习和项目的全部字段。' : '勾选本次保存的内容。已有值和导入值会并排显示。'}</p>
         {(['个人信息', '简历补充资料'] as const).map((label, index) => {
           const proposed = Object.fromEntries(Object.entries(draft.personal).filter(([key]) => supplementaryKeys.includes(key) === Boolean(index)));
           if (!Object.keys(proposed).length) return null;
@@ -136,15 +149,17 @@ export function ImportDialog({ profile, target, initialDraft, preferences, onClo
               destination: event.target.checked ? defaultDestination(row.item, profile.entries) : 'skip',
             })}/><strong>{titleOf(row.item)}</strong><span>{kindLabels[row.item.kind]}</span>
           </label> : <h3>{titleOf(row.item)}</h3>}
+          {row.item.parentId && <p className="muted compact">实习项目 · {rows.find(parent => parent.item.id === row.item.parentId)?.after.company}</p>}
           <div className="stacked"><label htmlFor={`destination-${row.item.id}`}>{kindLabels[row.item.kind]}的保存位置</label><select id={`destination-${row.item.id}`} value={row.destination} disabled={row.blocked || !!row.item.targetId} onChange={event => changeRow(row, { destination: event.target.value })}>
             <option value="">请选择</option><option value="skip">跳过这条</option>{!row.item.targetId && <option value="new">新增记录</option>}
-            {row.candidates.map(entry => <option value={entry.id} key={entry.id}>更新 {titleOf(entry)}{entry.values.startDate ? ` · ${entry.values.startDate}` : ''}</option>)}
+            {(!projectsOnly || row.item.targetId) && row.candidates.map(entry => <option value={entry.id} key={entry.id}>{projectsOnly ? '关联' : '更新'} {titleOf(entry)}{entry.values.startDate ? ` · ${entry.values.startDate}` : ''}</option>)}
           </select></div>
           {row.destination && row.destination !== 'skip' && <Diff kind={row.item.kind} current={row.before} proposed={row.after} selected={row.accepted} onChange={accepted => changeRow(row, { accepted })}/>}
           {row.item.source && <details className="excerpt"><summary>查看原文</summary><pre>{row.item.source}</pre></details>}
         </section>)}
         {!rows.length && !Object.keys(draft.personal).length && <p className="feedback warning">{initialDraft ? '没有识别到新的待审核条目。可以查看旧版原文或手动新增记录。' : '暂未从这段文字识别到档案字段。可以返回补充标题或改用手动录入。'}</p>}
-        <div className="split-actions"><button className="button secondary" disabled={!!status} onClick={() => initialDraft ? onClose() : setDraft(undefined)}>{initialDraft ? '关闭' : '返回原文'}</button><button className="button primary" disabled={!changed || !!status} onClick={() => void save()}>保存已选变更</button></div>
+        {!!unresolved.length && <p className="feedback warning" role="alert">请为「{unresolved.map(row => titleOf(row.item)).join('」「')}」选择保存位置或明确跳过。</p>}
+        <div className="split-actions"><button className="button secondary" disabled={!!status} onClick={() => initialDraft ? onClose() : setDraft(undefined)}>{initialDraft ? '关闭' : '返回原文'}</button><button className="button primary" disabled={!changed || !!status || !!unresolved.length} onClick={() => void save()}>保存已选变更</button></div>
       </>}
       {status && <p className="feedback" role="status">{status}</p>}
       {failure && <p className="feedback warning" role="alert">{failure}</p>}

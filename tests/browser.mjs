@@ -115,6 +115,13 @@ try {
     assert.equal(message.model, 'deepseek-flash');
     assert.equal(message.provider, 'deepseek');
     assert.equal(message.destination, 'https://api.deepseek.com');
+    if (message.text.startsWith('实习经历\n青岚科技有限公司：')) {
+      upstreamCalls.push(message.text);
+      return { content: JSON.stringify({
+        internships: [{ company: '青岚科技有限公司', startDate: '2026.07' }],
+        projects: [{ name: '工单分派平台' }, { name: '服务台' }, { name: '统计工具' }],
+      }) };
+    }
     assert.match(message.system, /current project/);
     upstreamCalls.push(message.text);
     return { content: JSON.stringify({ values: { version: 'v3', description: '新增桌面通知。' } }) };
@@ -334,6 +341,40 @@ try {
   await archive.getByRole('heading', { name: '类型检查', exact: true }).waitFor();
   assert.equal(upstreamCalls.length, 1);
   console.log('Legacy review, repeated publication rows, selected skill text, and combined fields passed.');
+  // Fresh synthetic archive in this isolated browser profile. Simulate a flat provider response.
+  const saved = { personal: { name: '示例' }, entries: [
+    { id: 'prior', kind: 'internship', values: { company: '青岚科技有限公司', startDate: '2026.07', description: '保留原职责' } },
+    { id: 'prior-project', kind: 'project', values: { name: '服务台', link: 'https://example.com/desk', description: '保留原成果' } },
+  ] };
+  await archive.evaluate(profile => chrome.storage.local.set({ resumeArchive: { revision: 1, profile } }), saved);
+  await archive.reload();
+  const projectText = [
+    '实习经历', '青岚科技有限公司：软件开发实习生 2026.07 - 2026.10', '工作内容：客服业务。',
+    '工单分派平台', '项目背景：减少重复派单。', '项目经历',
+    '服务台 | GitHub：https://example.com/desk 2026.06 - 2026.10', '项目介绍：改进服务。',
+    '统计工具：工单分析 2026.08', '远山大学实验室 | 编程挑战赛 | GitHub：https://example.com/stats', '项目背景：工单分析。',
+  ].join('\n');
+  await archive.getByRole('button', { name: '导入简历', exact: true }).click();
+  await archive.getByLabel('简历或补充文字').fill(projectText);
+  await archive.getByRole('button', { name: '使用 DeepSeek 解析' }).click();
+  await archive.getByRole('button', { name: '发送并解析' }).click();
+  await archive.getByLabel('只补录新项目（2）').check();
+  await archive.getByText('实习项目 · 青岚科技有限公司', { exact: true }).waitFor();
+  assert.equal(await archive.getByLabel('项目经历的保存位置', { exact: true }).count(), 2);
+  await archive.getByRole('button', { name: '保存已选变更', exact: true }).click();
+  await archive.getByText('导入变更已保存。', { exact: true }).waitFor();
+  const supplemented = await read();
+  assert.deepEqual(supplemented.entries.slice(0, 2), saved.entries);
+  assert.equal(supplemented.entries.length, 4);
+  assert.equal(supplemented.entries.find(item => item.values.name === '工单分派平台').parentId, 'prior');
+  assert.equal(supplemented.entries.find(item => item.values.name === '统计工具：工单分析').parentId, undefined);
+  await archive.getByRole('button', { name: '导入简历', exact: true }).click();
+  await archive.getByLabel('简历或补充文字').fill(projectText);
+  await archive.getByRole('button', { name: '本地解析', exact: true }).click();
+  await archive.getByText('返回原文').waitFor();
+  assert.equal(await archive.getByText(/只补录新项目/).count(), 0);
+  assert.equal(upstreamCalls.length, 2);
+  console.log('Project-only recovery, internship linking and re-import passed.');
   ready = true;
 } catch (error) {
   console.error(error);

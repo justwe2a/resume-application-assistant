@@ -161,12 +161,39 @@ export function defaultDestination(incoming: Incoming, entries: Entry[], parentI
     const before = identity(existing.values[distinguishingKey]);
     const after = identity(incoming.values[distinguishingKey]);
     if (before && after && before !== after) return '';
-    if (incoming.kind !== 'project' && existing.values.startDate && incoming.values.startDate
-      && !existing.values.startDate.startsWith(incoming.values.startDate) && !incoming.values.startDate.startsWith(existing.values.startDate)) return '';
+    const savedDate = normalizeDate(existing.values.startDate || '');
+    const importedDate = normalizeDate(incoming.values.startDate || '');
+    if (incoming.kind !== 'project' && savedDate && importedDate
+      && !savedDate.startsWith(importedDate) && !importedDate.startsWith(savedDate)) return '';
     return existing.id;
   }
-  if (!title || (incoming.kind === 'project' && candidates.length)) return '';
+  if (!title) return '';
+  // A changed title alone might be a rename. Distinct titles AND links identify a new project.
+  if (incoming.kind === 'project' && candidates.length && !(link && candidates.every(entry => identity(entry.values.link)))) return '';
   return 'new';
+}
+
+/** Reuse an existing internship as a parent without proposing any edits to it. */
+export function missingProjectDraft(profile: Profile, draft: ImportDraft): ImportDraft {
+  const entries: Incoming[] = [];
+  const parents = new Map<string, Entry>();
+  for (const item of draft.entries) {
+    if (item.kind !== 'internship') continue;
+    const id = defaultDestination(item, profile.entries);
+    const match = profile.entries.find(entry => entry.id === id);
+    if (match) parents.set(item.id, match);
+  }
+  for (const project of draft.entries) {
+    if (project.kind !== 'project' || project.targetId) continue;
+    const parent = project.parentId ? parents.get(project.parentId) : undefined;
+    if (project.parentId && !parent) continue;
+    if (defaultDestination(project, profile.entries, parent?.id) !== 'new') continue;
+    if (parent && project.parentId && !entries.some(item => item.id === project.parentId)) {
+      entries.push({ kind: 'internship', id: project.parentId, targetId: parent.id, values: { company: parent.values.company }, source: '' });
+    }
+    entries.push(project);
+  }
+  return { personal: {}, entries };
 }
 
 export function proposedValues(incoming: Incoming, existing?: Entry): Values {

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { emptyArchive, acceptImport, cleanProfile, defaultDestination, proposedValues, removeEntry } from '../src/profile.ts';
+import { emptyArchive, acceptImport, cleanProfile, defaultDestination, missingProjectDraft, proposedValues, removeEntry } from '../src/profile.ts';
 import { localImport, modelImport, redactForModel, reviewKeys } from '../src/import.ts';
 import { makeFillPlan, matchingOption } from '../src/fill.ts';
 import { createRelay } from '../scripts/deepseek.mjs';
 import { repairProjectSections } from '../src/repair.ts';
 import { legacyDraft } from '../src/supplements.ts';
+import { joinPdfPages } from '../src/documents.ts';
 
 const misplacedSections = `实习简历
 校内工单助手：自动归档 2026.08
@@ -40,6 +41,108 @@ test('ends a project at the next resume section and preserves research and skill
   assert.deepEqual(ai.entries.map(entry => entry.kind), ['project', 'publication', 'skill', 'skill']);
   assert.equal(ai.entries[0].values.description, '登记并查询访客记录。');
   assert.deepEqual(ai.entries.slice(1).map(entry => entry.values), draft.entries.slice(3).map(entry => entry.values));
+});
+
+const internshipTitle = '工单分类与调度平台';
+const mainProject = '校园服务台（HelpDesk）';
+const nextProject = 'TicketLab：多语言工单分析系统';
+const projectResume = `实习经历
+青岚科技有限公司：软件开发实习生 2026.07 - 2026.10
+工作内容：协助客服团队。
+${internshipTitle}
+项目背景：减少重复派单。
+• 工单分类：开发模型。
+项目经历
+${mainProject} | GitHub：https://example.com/service 2026.09 - 2026.12
+项目介绍：优化服务流程。
+${nextProject}       2026.08
+远山大学实验室 | 校园开发挑战赛 | GitHub：https://example.com/tickets
+项目背景：构建测试集。
+科研成果
+论文题目：工单分类研究
+研究内容：分析误差。`;
+
+function verifyProjects(draft) {
+  const internships = draft.entries.filter(item => item.kind === 'internship');
+  assert.equal(internships.length, 1);
+  const [internship] = internships;
+  assert.equal(internship.values.company, '青岚科技有限公司');
+  assert.doesNotMatch(internship.values.description || '', /重复派单/);
+  const projects = draft.entries.filter(item => item.kind === 'project');
+  assert.equal(projects.length, 3);
+  const [child] = projects.filter(item => item.parentId === internship.id);
+  assert.equal(child.values.name, internshipTitle);
+  assert.match(child.values.description, /开发模型/);
+  const [first, second] = projects.filter(item => !item.parentId);
+  assert.equal(first.values.name, mainProject);
+  assert.equal(first.values.link, 'https://example.com/service');
+  assert.equal(first.values.role, undefined);
+  assert.doesNotMatch(first.values.description, /TicketLab|测试集/);
+  assert.equal(second.values.name, nextProject);
+  assert.equal(second.values.startDate, '2026-08');
+  assert.equal(second.values.endDate, undefined);
+  assert.equal(second.values.link, 'https://example.com/tickets');
+  assert.match(second.values.description, /构建测试集/);
+  assert.doesNotMatch(second.values.description, /科研成果|分析误差/);
+  assert.equal(draft.entries.filter(item => item.kind === 'publication').length, 1);
+}
+
+test('removes repeated PDF footer labels without swallowing a real internship heading', () => {
+  const split = projectResume.indexOf(nextProject);
+  const pages = [projectResume.slice(0, split), projectResume.slice(split)]
+    .map(text => ({ body: '实习简历\n' + text, footer: '实习简历', footerStart: 0 }));
+  verifyProjects(localImport(joinPdfPages(pages)));
+  assert.equal(joinPdfPages([pages[0]]), pages[0].body);
+  const first = { body: '实习简历\n公司：示例\n实习简历', footer: '实习简历', footerStart: 11 };
+  assert.ok(joinPdfPages([first, pages[1]]).startsWith('实习简历\n公司：示例\n\n'));
+});
+
+test('distinguishes a bare internship project, a linked project and a second title with one month', () => {
+  const draft = localImport(projectResume);
+  verifyProjects(draft);
+  assert.equal(draft.entries[0].values.role, '软件开发实习生');
+  const adjacent = localImport(projectResume.replace('工作内容：协助客服团队。\n', ''));
+  verifyProjects(adjacent);
+  assert.deepEqual(localImport('实习经历\n公司：示例公司\n工作内容：负责测试\n项目背景：测试流程复杂。').entries.map(e => e.kind), ['internship']);
+});
+
+test('reconciles flat, omitted and nested model projects with source-backed records without duplicates', () => {
+  for (const mode of ['flat', 'omitted', 'nested']) {
+    const project = { name: internshipTitle, stack: 'TypeScript' };
+    const internship = { company: '青岚科技有限公司', description: '协助客服团队。' };
+    if (mode === 'nested') internship.projects = [project];
+    const projects = [{ name: mainProject }, { name: '工单分类研究' }];
+    if (mode !== 'omitted') projects.push(project, { name: nextProject });
+    const draft = modelImport({ internships: [internship], projects }, projectResume);
+    verifyProjects(draft);
+    if (mode !== 'omitted') assert.equal(draft.entries.find(item => item.parentId).values.stack, 'TypeScript');
+  }
+});
+
+test('repair import adds only the two missing projects and preserves saved fields on re-import', () => {
+  const draft = localImport(projectResume);
+  const old = { personal: { city: '北京' }, entries: [
+    { id: 'company', kind: 'internship', values: { company: '青岚科技有限公司', role: '软件开发实习生', startDate: '2026.07', description: '个人修改的职责' } },
+    { id: 'saved', kind: 'project', values: { name: mainProject, link: 'https://example.com/service', description: '个人修改的内容' } },
+  ] };
+  const missing = missingProjectDraft(old, draft);
+  assert.equal(missing.entries.length, 3);
+  const [parent, child, independent] = missing.entries;
+  assert.equal(parent.targetId, 'company');
+  assert.equal(child.values.name, internshipTitle);
+  assert.equal(independent.values.name, nextProject);
+  const choices = Object.fromEntries(missing.entries.map(item => [item.id, {
+    destination: defaultDestination(item, old.entries, item.parentId ? 'company' : undefined),
+    accepted: item.targetId ? [] : Object.keys(item.values),
+  }]));
+  const after = acceptImport(old, missing, [], choices);
+  assert.deepEqual(after.entries.slice(0, 2), old.entries);
+  assert.deepEqual(after.personal, old.personal);
+  assert.equal(after.entries.length, 4);
+  assert.equal(after.entries.find(item => item.values.name === internshipTitle).parentId, 'company');
+  assert.equal(after.entries.find(item => item.values.name === nextProject).parentId, undefined);
+  assert.deepEqual(missingProjectDraft(after, localImport(projectResume)).entries, []);
+  assert.equal(defaultDestination({ ...independent, values: { name: '名称有变化' } }, old.entries), '');
 });
 
 test('legacy sections can be approved in batches without reviving deleted entries', () => {
