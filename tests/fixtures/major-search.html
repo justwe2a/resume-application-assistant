@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>专业搜索 · 校招简历测试</title>
+<style>
+ body { margin: 32px; font: 16px/1.7 system-ui; }
+ fieldset { width: 460px; padding: 20px; border: 1px solid #becdd4; }
+ input { padding: 8px; width: 260px; }
+ .aui-form-item { margin: 16px 0; }
+ .aui-select { display:inline-flex; }
+ ul { margin: 0; padding: 0; width: 320px; overflow-y: auto; max-height: 170px; }
+ li { list-style: none; cursor: pointer; padding: 4px; }
+</style>
+<form>
+  <fieldset>
+    <legend>教育经历</legend>
+    <label>毕业院校 <input value="远山大学"></label>
+    <div class="aui-form-item">
+      <label class="aui-form-item__label">专业 *</label>
+      <div class="aui-select aui-select__filterable">
+        <input id="major" class="aui-input__inner" readonly required placeholder="请选择或者输入">
+        <span class="aui-input__suffix"><span class="aui-select__caret">⌄</span></span>
+      </div>
+    </div>
+    <button>保存</button>
+  </fieldset>
+</form>
+<script>
+const box = document.querySelector('.aui-select');
+const input = document.querySelector('#major');
+const arrow = box.querySelector('.aui-select__caret');
+const mode = location.search.slice(1);
+const exact = '计算机科学与技术';
+const other = '计算机技术';
+window.submissions = 0;
+window.selections = [];
+document.querySelector('form').onsubmit = event => { event.preventDefault(); window.submissions++; };
+let menu;
+function draw(choices) {
+  const next = document.createElement('ul');
+  next.className = 'aui-select-dropdown';
+  if (mode === 'anchored') {
+    const rect = input.getBoundingClientRect();
+    Object.assign(next.style, { position: 'fixed', left: rect.left + 'px', top: rect.bottom + 'px' });
+  }
+  for (const name of choices) {
+    const option = document.createElement('li');
+    option.className = 'aui-select-dropdown__item';
+    const mark = document.createElement('span');
+    mark.textContent = name;
+    option.append(mark);
+    option.onclick = () => {
+      window.selections.push(name);
+      input.dataset.committed = name;
+      input.value = name;
+      if (mode === 'closing' || mode === 'rollback') {
+        input.readOnly = true;
+        input.setAttribute('aria-invalid', 'true');
+        setTimeout(() => {
+          if (mode === 'rollback') delete input.dataset.committed;
+          closeMenu();
+          input.removeAttribute('aria-invalid');
+        }, 180);
+        return;
+      }
+      closeMenu();
+    };
+    next.append(option);
+  }
+  if (menu) menu.replaceWith(next);
+  else document.body.append(next);
+  menu = next;
+}
+function closeMenu() {
+  menu?.remove();
+  menu = undefined;
+  input.readOnly = true;
+  arrow.classList.remove('is-reverse');
+  input.value = input.dataset.committed || '';
+}
+function openMenu() {
+  if (mode === 'delayed') setTimeout(() => { if (menu) input.readOnly = false; }, 170);
+  else input.readOnly = false;
+  arrow.classList.add('is-reverse');
+  draw(['国际事务', '知识产权', '社会工作', '法律（法学）', '智能科学与技术', other]);
+}
+box.addEventListener('click', event => {
+  if (mode === 'inputOnly' && event.target !== input) return;
+  menu ? closeMenu() : openMenu();
+});
+if (mode === 'focus') input.onfocus = () => { if (!menu) openMenu(); };
+if (mode === 'separate') box.addEventListener('click', () => {
+  if (!menu) return;
+  input.readOnly = true;
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.oninput = () => {
+    if (!search.value) return;
+    draw([exact]);
+    menu.firstElementChild.addEventListener('click', () => search.remove());
+  };
+  box.append(search);
+});
+function filter(event) {
+  if (!menu || document.activeElement !== input || !input.value) return;
+  const query = input.value;
+  setTimeout(() => {
+    if (!menu || input.value !== query) return;
+    if (mode === 'edited') { input.value = '手动输入的新专业'; return; }
+    if (mode === 'missing') draw([other]);
+    else if (mode === 'duplicate') draw([exact, exact]);
+    else draw([other, exact]);
+  }, 35);
+}
+if (mode === 'keyup') input.onkeyup = filter;
+else input.oninput = event => { if (event instanceof InputEvent) filter(event); };
+input.onchange = () => { if (menu) closeMenu(); };
+if (mode === 'open') { openMenu(); input.focus(); }
+if (mode === 'anchored') { openMenu(); arrow.classList.remove('is-reverse'); input.focus(); }
+</script></html>

@@ -1,6 +1,6 @@
 {
   "name": "resume-application-assistant",
-  "version": "0.1.5",
+  "version": "0.1.17",
   "private": true,
   "type": "module",
   "scripts": {

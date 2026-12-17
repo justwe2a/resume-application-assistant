@@ -36,14 +36,43 @@
       <div class="module-header"><div class="module-header-title">教育经历-${n}</div></div><form class="aui-form">
         ${item('入学时间', date('start-'+n, '入学时间', '2022-09'))}
         ${item('毕业或预计毕业时间', date('end-'+n, '获得毕业证或学位证时间'))}
-        ${item('毕业院校所在国家/地区', select('country-'+n)+select('region-'+n)+select('city-'+n))}
+        ${item('毕业院校所在国家/地区', select('country-'+n, '', '中国|法国')+select('region-'+n, '', '广东省|上海市')+select('city-'+n, '', '深圳市|广州市'))}
         ${item('毕业院校', select('school-'+n, school))}
         ${item('专业', select('major-'+n, major))}
         ${item('就读院系', '<input placeholder="请填写院系完整中文名称">')}
         ${item('学历', select('level-'+n, level, '大学本科|硕士|博士'))}
-        ${item('学习成绩排名', select('rank-'+n))}
+        ${item('学习成绩排名', select('rank-'+n, '', '前10%|10%~20%'))}
+        ${item('是否国家重点实验室', '<div class="aui-radio-group"><label><input type="radio" name="lab" value="1">是</label><label><input type="radio" name="lab" value="0">否</label></div>', false)}
         ${item('是否学生干部', '<div class="aui-radio-group"><label><input type="radio" name="cadre" value="1">是</label><label><input type="radio" name="cadre" value="0">否</label></div>')}
         <button type="submit">保存</button></form></div>`).join('');
+    if (location.search === '?full') {
+      document.title = '校招简历全表';
+      const field = id => '<input id="' + id + '" placeholder="请输入">';
+      const box = id => '<textarea id="' + id + '"></textarea>';
+      const section = (title, content) => '<div class="module-container"><div class="module-header"><div class="module-header-title">' + title + '</div></div><form class="aui-form">' + content + '</form></div>';
+      document.body.insertAdjacentHTML('beforeend',
+        section('基本信息',
+          item('姓名', '<input value="已有姓名" id="savedName">') + item('性别', select('gender', '', '男|女')) +
+          item('证件签发国家/地区', select('issuer', '', '中国|法国')) + item('证件', select('id-type', '', '身份证|护照') + field('private-id')) +
+          item('联系电话', select('code', '', '+86|+33') + field('mobile')) + item('自我评价', box('summary')) +
+          item('擅长的工具组合', box('tools'), false) + item('隐私协议', '<input id="consent" type="checkbox">')) +
+        section('工作/实习经历', item('单位名称', field('employer')) + item('任职部门', field('dept')) +
+          item('担任职位', field('work-role')) + item('主要职责与业绩', box('work-notes'))) +
+        section('项目经历 -1', item('项目名称', field('project')) + item('项目角色', field('role')) + item('主要职责与业绩', box('project-notes'))) +
+        section('语言情况', item('语言名称', select('language', '', '英语|日语')) + item('熟练程度', select('proficiency', '', '熟练|良好')) +
+          item('证书', field('certificate')) + item('成绩', field('score'))) +
+        section('竞赛奖项', item('奖项级别', select('scope', '', '校级|省级')) + item('竞赛名称', field('competition')) +
+          item('奖项等级', field('grade')) + item('获奖时间', date('award-date', '获奖时间')) + item('获奖项目概述', box('description'))) +
+        section('奖学金', item('奖学金级别', select('scholarship-scope', '', '校级|省级')) + item('奖学金名称', field('scholarship')) +
+          item('奖项等级', field('scholarship-grade')) + item('获奖时间', date('scholarship-date', '获奖时间'))));
+      document.getElementById('region-1').disabled = true;
+      document.getElementById('city-1').disabled = true;
+      document.getElementById('country-2').value = '法国';
+      document.getElementById('country-1').closest('.aui-select').dataset.next = 'region-1';
+      document.getElementById('region-1').closest('.aui-select').dataset.next = 'city-1';
+      window.changes = 0;
+      for (const type of ['click', 'change', 'input']) document.addEventListener(type, () => window.changes++);
+    }
     for (const node of document.querySelectorAll('.picker input')) {
       node.addEventListener('blur', () => {
         if (/^\d{4}-\d{2}$/.test(node.value)) node.dataset.committed = node.value;
@@ -65,7 +94,8 @@
           const row = document.createElement('li');
           row.classList.add('aui-select-dropdown__item');
           row.textContent = label;
-          row.addEventListener('click', () => { input.value = label; input.dataset.committed = label; close(); });
+          row.addEventListener('click', () => { input.value = label; input.dataset.committed = label; close();
+            if (widget.dataset.next) setTimeout(() => { document.getElementById(widget.dataset.next).disabled = false; }, 50); });
           menu.append(row);
         }
         document.body.append(menu);

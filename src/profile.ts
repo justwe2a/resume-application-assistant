@@ -1,6 +1,8 @@
 export type ExperienceKind = 'education' | 'internship' | 'project';
 export type SupplementKind = 'publication' | 'skill';
-export type Kind = ExperienceKind | SupplementKind;
+export const extraKinds = ['language', 'competition', 'scholarship', 'certificate', 'patent', 'conference', 'campus'] as const;
+export type ExtraKind = typeof extraKinds[number];
+export type Kind = ExperienceKind | SupplementKind | ExtraKind | 'custom';
 export type LegacyKey = 'research' | 'skills';
 export type Values = Record<string, string>;
 export type Entry = { id: string; kind: Kind; parentId?: string; values: Values };
@@ -10,12 +12,27 @@ export type Incoming = { id: string; kind: Kind; parentId?: string; targetId?: s
 export type ImportDraft = { personal: Values; entries: Incoming[]; legacy?: LegacyKey };
 export type ReviewChoice = { destination: string; accepted: string[] };
 
-type Field = { key: string; label: string; multiline?: boolean; hint?: string };
+type Field = { key: string; label: string; multiline?: boolean; hint?: string; choices?: string[]; group?: string };
 export const fields: Record<Kind | 'personal', Field[]> = {
   personal: [
     { key: 'name', label: '姓名' }, { key: 'phone', label: '手机' }, { key: 'email', label: '邮箱' },
     { key: 'englishName', label: '英文姓名' }, { key: 'birthDate', label: '出生日期', hint: 'YYYY-MM-DD' },
     { key: 'city', label: '现居城市' }, { key: 'portfolio', label: '作品集链接' }, { key: 'github', label: 'GitHub 链接' },
+    { key: 'gender', label: '性别' }, { key: 'phoneCode', label: '手机国际区号', hint: '仅填区号，如 +86' },
+    { key: 'summary', label: '自我评价', multiline: true },
+    { key: 'idCountry', label: '证件签发国家/地区', group: '证件与联系信息' }, { key: 'idType', label: '证件类型', group: '证件与联系信息' },
+    { key: 'nativePlace', label: '籍贯', hint: '如 江苏省南京市', group: '证件与联系信息' },
+    { key: 'nationality', label: '国籍（地区）', group: '证件与联系信息' },
+    { key: 'hometown', label: '家乡', hint: '按实际家乡城市填写', group: '证件与联系信息' },
+    { key: 'ethnicity', label: '民族', hint: '按本人实际情况填写', group: '证件与联系信息' },
+    { key: 'idNumber', label: '身份证号', hint: '选填，保存后参与一键填写', group: '证件与联系信息' },
+    { key: 'wechat', label: '微信号', group: '证件与联系信息' }, { key: 'linkedin', label: 'LinkedIn链接', group: '证件与联系信息' },
+    { key: 'targetRole', label: '意向岗位', group: '求职意向' }, { key: 'targetCity', label: '期望工作城市', group: '求职意向' },
+    { key: 'secondCity', label: '第二意向工作地', group: '求职意向' },
+    { key: 'allowLocationChange', label: '是否接受工作地变更', choices: ['是', '否'], group: '求职意向' },
+    { key: 'allowRoleChange', label: '是否服从岗位调配', choices: ['是', '否'], group: '求职意向' },
+    { key: 'availableDate', label: '最早到岗时间', group: '求职意向' }, { key: 'internDuration', label: '可实习时长', group: '求职意向' },
+    { key: 'daysPerWeek', label: '每周可实习天数', group: '求职意向' }, { key: 'hobbies', label: '兴趣爱好', group: '求职意向' },
     { key: 'research', label: '科研成果', multiline: true }, { key: 'skills', label: '专业技能', multiline: true },
     { key: 'resumeNotes', label: '其他简历资料', multiline: true },
   ],
@@ -24,12 +41,19 @@ export const fields: Record<Kind | 'personal', Field[]> = {
     { key: 'level', label: '学历', hint: '如 硕士研究生' }, { key: 'degree', label: '学位', hint: '如 工学硕士' },
     { key: 'startDate', label: '入学时间', hint: 'YYYY-MM' }, { key: 'endDate', label: '毕业时间', hint: 'YYYY-MM' },
     { key: 'gpa', label: 'GPA', hint: '保留量制，如 3.8/4.0' },
-    { key: 'duration', label: '学制', hint: '如 3 年' }, { key: 'researchDirection', label: '研究方向' },
+    { key: 'duration', label: '学制年限', hint: '如 3 年' }, { key: 'researchDirection', label: '研究方向' },
     { key: 'advisor', label: '导师姓名' }, { key: 'rank', label: '成绩排名', hint: '按实际或网站提供的区段填写' },
+    { key: 'schoolCountry', label: '院校所在国家/地区' }, { key: 'schoolProvince', label: '院校所在省份' },
+    { key: 'schoolCity', label: '院校所在城市' }, { key: 'studyMode', label: '学习形式', hint: '全日制或非全日制' },
+    { key: 'educationType', label: '学历类型（含招生方式）', hint: '按实际填写，如统招全日制或自考' },
+    { key: 'keyLab', label: '是否国家重点实验室', choices: ['是', '否'] }, { key: 'labName', label: '实验室名称' },
+    { key: 'cadre', label: '是否学生干部', choices: ['是', '否'] }, { key: 'cadreRole', label: '学生干部职务' },
+    { key: 'courses', label: '主修课程', multiline: true },
   ],
   internship: [
     { key: 'company', label: '公司' }, { key: 'role', label: '岗位' }, { key: 'department', label: '部门' },
     { key: 'startDate', label: '开始时间', hint: 'YYYY-MM' }, { key: 'endDate', label: '结束时间', hint: 'YYYY-MM 或 至今' },
+    { key: 'city', label: '工作城市' }, { key: 'industry', label: '所属行业' },
     { key: 'description', label: '实习职责与成果', multiline: true },
   ],
   project: [
@@ -49,12 +73,56 @@ export const fields: Record<Kind | 'personal', Field[]> = {
     { key: 'skillName', label: '技能名称' }, { key: 'category', label: '技能分类' },
     { key: 'proficiency', label: '熟练程度' }, { key: 'description', label: '使用场景或经验', multiline: true },
   ],
+  language: [
+    { key: 'language', label: '语言名称' }, { key: 'proficiency', label: '熟练程度' },
+    { key: 'certificate', label: '证书' }, { key: 'score', label: '成绩' },
+    { key: 'examDate', label: '考试时间' },
+  ],
+  competition: [
+    { key: 'name', label: '竞赛名称' }, { key: 'scope', label: '奖项级别' },
+    { key: 'grade', label: '奖项等级' }, { key: 'awardDate', label: '获奖时间' },
+    { key: 'issuer', label: '颁发单位' }, { key: 'description', label: '获奖项目概述', multiline: true },
+  ],
+  scholarship: [
+    { key: 'name', label: '奖学金名称' }, { key: 'scope', label: '奖学金级别' },
+    { key: 'grade', label: '奖项等级' }, { key: 'awardDate', label: '获奖时间' },
+    { key: 'issuer', label: '颁发单位' }, { key: 'description', label: '获奖说明', multiline: true },
+  ],
+  certificate: [
+    { key: 'name', label: '证书名称' }, { key: 'issuer', label: '发证机构' },
+    { key: 'issueDate', label: '获得时间' }, { key: 'expiryDate', label: '有效期至' },
+    { key: 'grade', label: '证书等级' },
+  ],
+  patent: [
+    { key: 'name', label: '专利名称' }, { key: 'number', label: '专利号' },
+    { key: 'type', label: '专利类型' }, { key: 'status', label: '专利状态' },
+    { key: 'contributor', label: '发明人排序' }, { key: 'applicationDate', label: '申请日期' },
+    { key: 'grantDate', label: '授权日期' }, { key: 'description', label: '专利简介', multiline: true },
+  ],
+  conference: [
+    { key: 'name', label: '会议名称' }, { key: 'role', label: '参会身份' },
+    { key: 'city', label: '会议地点' }, { key: 'startDate', label: '参会时间' },
+    { key: 'endDate', label: '结束时间' }, { key: 'description', label: '参会内容', multiline: true },
+  ],
+  campus: [
+    { key: 'name', label: '组织名称' }, { key: 'role', label: '担任职务' },
+    { key: 'startDate', label: '开始时间' }, { key: 'endDate', label: '结束时间' },
+    { key: 'description', label: '活动描述', multiline: true },
+  ],
+  custom: [
+    { key: 'label', label: '网页字段名称' }, { key: 'host', label: '网站域名' },
+    { key: 'answer', label: '填写内容', multiline: true },
+  ],
 };
 
-export const kindLabels: Record<Kind, string> = { education: '教育经历', internship: '实习经历', project: '项目经历', publication: '论文成果', skill: '技能' };
+export const kindLabels: Record<Kind, string> = {
+  education: '教育经历', internship: '实习经历', project: '项目经历', publication: '论文成果', skill: '技能',
+  language: '语言情况', competition: '竞赛奖项', scholarship: '奖学金', certificate: '资格证书',
+  patent: '发明专利', conference: '学术会议', campus: '校园经历', custom: '网站专属字段',
+};
 export const supplementLabels = { research: '科研成果', skills: '专业技能', resumeNotes: '其他简历资料' };
 export const legacyKeys = { publication: 'research', skill: 'skills' } as const;
-export const entryTitleKeys: Record<Kind, string> = { education: 'school', internship: 'company', project: 'name', publication: 'title', skill: 'skillName' };
+export const entryTitleKeys = Object.fromEntries(Object.entries(fields).map(([kind, list]) => [kind, list[0].key])) as Record<Kind, string>;
 export const emptyArchive: Archive = { revision: 0, profile: { personal: {}, entries: [] } };
 
 export function titleOf(entry: Pick<Entry, 'kind' | 'values'>) {
@@ -62,7 +130,11 @@ export function titleOf(entry: Pick<Entry, 'kind' | 'values'>) {
 }
 
 export function isKind(value: unknown): value is Kind {
-  return value === 'education' || value === 'internship' || value === 'project' || isSupplement(value);
+  return typeof value === 'string' && Object.hasOwn(kindLabels, value);
+}
+
+export function isExtra(value: unknown): value is ExtraKind {
+  return extraKinds.some(kind => kind === value);
 }
 
 export function isSupplement(value: unknown): value is SupplementKind {
@@ -86,9 +158,9 @@ export function asObject(value: unknown): Record<string, unknown> {
 
 export function cleanValues(value: unknown, kind: Kind | 'personal'): Values {
   const object = asObject(value);
-  return Object.fromEntries(fields[kind].flatMap(({ key }) => {
+  return Object.fromEntries(fields[kind].flatMap(({ key, choices }) => {
     const raw = object[key];
-    return typeof raw === 'string' && raw.trim() ? [[key, raw.trim()]] : [];
+    return typeof raw === 'string' && raw.trim() && (!choices || choices.includes(raw.trim())) ? [[key, raw.trim()]] : [];
   }));
 }
 
@@ -109,7 +181,9 @@ export function cleanProfile(input: unknown): Profile {
     const reviewed = asObject(raw.reviewedLegacy)[key];
     if (personal[key] && Array.isArray(reviewed)) reviewedLegacy[key] = [...new Set(reviewed.filter((item): item is string => typeof item === 'string' && !!item))];
   }
-  return { personal, entries: entries.filter(entry => !entry.parentId || internships.has(entry.parentId)), ...(Object.keys(reviewedLegacy).length ? { reviewedLegacy } : {}) };
+  // An old or incomplete parent reference must not erase a project during the next save.
+  for (const entry of entries) if (entry.parentId && !internships.has(entry.parentId)) delete entry.parentId;
+  return { personal, entries, ...(Object.keys(reviewedLegacy).length ? { reviewedLegacy } : {}) };
 }
 
 export function removeEntry(profile: Profile, id: string): Profile {
@@ -119,6 +193,23 @@ export function removeEntry(profile: Profile, id: string): Profile {
 function identity(text = '') {
   return text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
 }
+
+export function examIdentity(text = '') {
+  const key = identity(text);
+  for (const [number, han] of [['4','四'], ['6','六']]) {
+    const cet = 'cet' + number;
+    const level = '(' + han + '|' + number + ')级';
+    const chinese = '(?:大学)?英语' + level + '(?:考试)?';
+    if (new RegExp('^(?:' + level + '|' + chinese + '(?:' + cet + ')?|' + cet + '(?:' + chinese + ')?)$').test(key)) return cet;
+  }
+  if (/^(?:英语)?专业(?:四|4)级$|^专四$/.test(key)) return 'tem4';
+  if (/^(?:英语)?专业(?:八|8)级$|^专八$/.test(key)) return 'tem8';
+  if (key === '雅思') return 'ielts';
+  if (key === '托福') return 'toefl';
+  return key;
+}
+
+export const manualPersonalKeys = ['nativePlace', 'ethnicity', 'idNumber'];
 
 function titleIdentity(entry: Pick<Entry, 'kind' | 'values'>) {
   const title = entry.values[entryTitleKeys[entry.kind]] || '';
@@ -151,16 +242,35 @@ export function defaultDestination(incoming: Incoming, entries: Entry[], parentI
     return title && titleIdentity(entry) === title && (incoming.kind !== 'skill' || !category || !existingCategory || category === existingCategory);
   });
   const link = identity(incoming.values.link);
+  if (incoming.kind === 'internship' && matchByTitle.length) {
+    // Require both ends of the period before tolerating a differently worded job title.
+    const dates = ['startDate', 'endDate'];
+    const periods = matchByTitle.filter(entry => dates.every(key => {
+      const date = normalizeDate(incoming.values[key] || '');
+      return (/^\d{4}-\d{2}(?:-\d{2})?$/.test(date) || date === '至今') && date === normalizeDate(entry.values[key] || '');
+    }));
+    if (periods.length === 1) return periods[0].id;
+  }
+  if (incoming.kind === 'language' && incoming.values.certificate) {
+    const matching = matchByTitle.filter(entry => examIdentity(entry.values.certificate) === examIdentity(incoming.values.certificate));
+    if (matching.length) return matching.length === 1 ? matching[0].id : '';
+  }
   const matchByLink = incoming.kind === 'project' && link ? candidates.filter(entry => identity(entry.values.link) === link) : [];
   const matches = [...new Set([...matchByTitle, ...matchByLink])];
   if (matches.length > 1) return '';
   if (matches.length === 1) {
     const existing = matches[0];
     if (isSupplement(incoming.kind)) return existing.id;
+    if (isExtra(incoming.kind)) {
+      const key = incoming.kind === 'language' ? 'certificate' : incoming.kind === 'patent' ? 'number' : incoming.kind === 'certificate' ? 'issueDate' : 'awardDate';
+      if (incoming.values[key] && existing.values[key] && identity(incoming.values[key]) !== identity(existing.values[key])) return 'new';
+    }
     const distinguishingKey = incoming.kind === 'internship' ? 'role' : incoming.kind === 'education' ? 'major' : 'link';
     const before = identity(existing.values[distinguishingKey]);
     const after = identity(incoming.values[distinguishingKey]);
     if (before && after && before !== after) return '';
+    if (incoming.kind === 'internship' && incoming.values.endDate && existing.values.endDate &&
+        normalizeDate(incoming.values.endDate) !== normalizeDate(existing.values.endDate)) return '';
     const savedDate = normalizeDate(existing.values.startDate || '');
     const importedDate = normalizeDate(incoming.values.startDate || '');
     if (incoming.kind !== 'project' && savedDate && importedDate

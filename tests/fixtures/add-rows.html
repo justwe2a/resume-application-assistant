@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>多条经历网申测试</title>
+<form>
+  <section class="module-container"><h3>奖学金</h3>
+    <div id="awards"><div class="line">
+      <label>奖学金级别<select><option value="">请选择</option><option>校级</option><option>国家级</option></select></label>
+      <label>奖学金名称<input></label><label>奖项等级<input></label>
+      <label>获奖时间<input type="date"></label>
+    </div></div>
+    <button type="button" id="addAward"><span>＋ 添加奖学金</span></button>
+  </section>
+  <section class="module-container"><h3>项目经历</h3>
+    <div id="projects"><div class="line"><label>项目名称<input></label><label>项目描述<textarea></textarea></label></div></div>
+    <button type="button" id="addProject">新增项目经历</button>
+  </section>
+  <section><h3>教育经历</h3><fieldset><legend>教育经历</legend>
+    <label>毕业院校<input value="已有院校"></label></fieldset>
+    <button type="submit">添加教育经历</button>
+  </section>
+  <button type="submit">保存</button>
+  <button type="button" id="other">添加奖学金并提交</button>
+</form>
+<script>
+window.calls={awards:0,projects:0,unsafe:0};
+document.forms[0].onsubmit=e=>{e.preventDefault();window.calls.unsafe++};
+document.getElementById('other').onclick=()=>window.calls.unsafe++;
+const awards=document.getElementById('awards');
+const projects=document.getElementById('projects');
+const original=awards.firstElementChild.cloneNode(true);
+const row=awards.firstElementChild.querySelectorAll('input,select');
+['校级','2026远山硕士学业奖学金','三等奖','2026-10-01'].forEach((value,i)=>row[i].value=value);
+document.getElementById('addAward').onclick=()=>{
+  window.calls.awards++;
+  setTimeout(()=>awards.prepend(original.cloneNode(true)),85);
+};
+document.getElementById('addProject').onclick=()=>{
+  window.calls.projects++;
+  projects.append(projects.firstElementChild.cloneNode(true));
+};
+</script>

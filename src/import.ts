@@ -1,4 +1,6 @@
-import { asObject, cleanValues, defaultDestination, fields, isSupplement, normalizeDate, supplementLabels, type Entry, type ExperienceKind, type ImportDraft, type Incoming, type Kind, type Values } from './profile.ts';
+import { asObject, cleanValues, defaultDestination, entryTitleKeys, extraKinds, fields, isExtra, isSupplement, type ExtraKind, normalizeDate, supplementLabels, type Entry, type ExperienceKind, type ImportDraft, type Incoming, type Kind, type Profile, type Values } from './profile.ts';
+import { kindOf, profileFieldKey } from './fill.ts';
+import { examIdentity, manualPersonalKeys } from './profile.ts';
 import { extractSupplement } from './supplements.ts';
 
 type Section = ExperienceKind | 'contact' | 'research' | 'skills' | 'resumeNotes';
@@ -9,7 +11,7 @@ const headings: [Section, RegExp][] = [
   ['project', /^(?:个人项目(?:经历)?|项目(?:经历|经验)?|projects?|projectexperience)$/i],
   ['research', /^(?:科研(?:成果|经历|经验|项目)|学术(?:成果|发表|论文|经历)|发表(?:的)?论文|代表性论文|期刊论文|论文(?:发表|成果)?|论文与专利|publications?|researchexperience|research)$/i],
   ['skills', /^(?:(?:专业|技术|个人|核心|职业)?技能(?:特长)?|技术能力|技能[与及]证书|skills|technicalskills)$/i],
-  ['resumeNotes', /^(?:自我评价|个人(?:优势|总结)|荣誉(?:奖项|奖励)?|获奖(?:情况|经历)?|奖项(?:荣誉)?|证书(?:资格)?|资格证书|校园(?:经历|活动)|社会实践|社团经历|兴趣爱好|其他(?:信息|经历)?|volunteering|awards|summary|certifications)$/i],
+  ['resumeNotes', /^(?:语言情况|语言能力|外语水平|语言技能|竞赛奖项|竞赛经历|竞赛获奖|奖学金(?:情况|经历)?|发明专利|专利(?:信息|成果)?|参加学术会议|学术会议|languages?|scholarships?|patents?|conferences?|自我评价|个人(?:优势|总结)|荣誉(?:奖项|奖励)?|获奖(?:情况|经历)?|奖项(?:荣誉)?|证书(?:资格)?|资格证书|校园(?:经历|活动)|社会实践|社团经历|兴趣爱好|其他(?:信息|经历)?|volunteering|awards|summary|certifications)$/i],
 ];
 const datePattern = String.raw`\d{4}(?:\s*[.\-/年]\s*\d{1,2}(?:\s*[.\-/月]\s*\d{1,2}\s*日?)?\s*月?)?`;
 const dateRange = new RegExp(`(${datePattern})\\s*(?:至(?=\\s*\\d)|到|[—–~～−]|-(?=\\s*(?:\\d{4}|今|至今|present|now)))\\s*(${datePattern}|至今|今|present|now)`, 'i');
@@ -59,7 +61,14 @@ function readPersonal(text: string): Values {
     github: contact.match(/https?:\/\/github\.com\/[A-Za-z\d-]+(?=\s|[|｜,，]|$)/i)?.[0],
   };
   if (candidates.birthDate) candidates.birthDate = normalizeDate(candidates.birthDate);
-  return cleanValues(candidates, 'personal');
+  const values = cleanValues(candidates, 'personal');
+  for (const line of lines.flatMap(line => line.split(/[|｜；;]/))) {
+    const pair = line.trim().match(/^([^:：]+)[:：]\s*(.+)$/);
+    if (!pair) continue;
+    const key = profileFieldKey('personal', pair[1]);
+    if (key && !['age', 'allowRoleChange', 'allowLocationChange', ...manualPersonalKeys].includes(key) && !values[key]) values[key] = key.endsWith('Date') ? normalizeDate(pair[2]) : pair[2].trim();
+  }
+  return cleanValues(values, 'personal');
 }
 
 function recordHeader(line: string, kind: ExperienceKind) {
@@ -124,7 +133,7 @@ function parseBlock(lines: string[], kind: ExperienceKind, targeted = false): Va
   const titleKey = kind === 'education' ? 'school' : kind === 'internship' ? 'company' : 'name';
   lines.forEach((line, index) => {
     const pair = line.match(/^([^:：]+)\s*[:：]\s*(.+)$/);
-    const key = pair && keys[kind][pair[1].trim().toUpperCase()];
+    const key = pair && (keys[kind][pair[1].trim().toUpperCase()] || profileFieldKey(kind, pair[1]));
     if (key && pair) {
       const value = pair[2].trim();
       if (key === 'description') notes.push(value);
@@ -184,11 +193,83 @@ function incoming(kind: Kind, values: Values, source: string, parentId?: string)
   return { id: crypto.randomUUID(), kind, values, source, ...(parentId ? { parentId } : {}) };
 }
 
+// Only split a row when the resume gives a label or an unambiguous language line.
+function parseExtra(kind: ExtraKind, lines: string[]) {
+  const rows: Incoming[] = [];
+  let values: Values = {};
+  let source: string[] = [];
+  const first = entryTitleKeys[kind];
+  function finish() {
+    if (values[first]) rows.push(incoming(kind, cleanValues(values, kind), source.join('\n')));
+    values = {}; source = [];
+  }
+  for (const line of lines) {
+    const language = kind === 'language' && line.match(/^(英语|日语|法语|德语|俄语|西班牙语|韩语|普通话|粤语|中文|English|Japanese)(?:\s+|[：:，,])(.+)$/i);
+    if (language) {
+      finish();
+      values.language = language[1];
+      source.push(line);
+      const cert = language[2].match(/(?:CET[\s‐‑–—-]*[46]|(?:大学)?英语[四六46]级|雅思|IELTS|托福|TOEFL|JLPT\s*N[1-5]|TEM[- ]?[48])/i)
+        || (/^(英语|English)$/i.test(language[1]) && language[2].match(/^[四六46]级/));
+      if (cert) {
+        values.certificate = cert[0];
+        const score = language[2].slice(cert.index! + cert[0].length).match(/^[（(：:，,\s]*(\d{1,3}(?:\.\d+)?)(?:\s*分|[）)\s]|$)/);
+        if (score) values.score = score[1];
+      }
+      const proficiency = language[2].match(/^(?:熟练|精通|流利|良好|一般|母语)$/);
+      if (proficiency) values.proficiency = proficiency[0];
+      continue;
+    }
+    for (const part of line.split(/[|｜；;]/)) {
+      const pair = part.trim().match(/^([^:：]+)[:：]\s*(.+)$/);
+      if (!pair) continue;
+      const key = profileFieldKey(kind, pair[1]);
+      if (!key) continue;
+      if (key === first && values[first]) finish();
+      values[key] = key.endsWith('Date') ? normalizeDate(pair[2]) : pair[2].trim();
+      source.push(part.trim());
+    }
+  }
+  finish();
+  return rows;
+}
+
+function languageCertificates(text: string, entries: Incoming[]) {
+  const exams = /(?:(?:英语[\s:：]*)?(?:CET[\s‐‑–—-]*[46](?!\d)|(?:大学)?英语\s*[四六46]级(?:考试)?|雅思|IELTS|托福|TOEFL|TEM[- ]?[48])|日语\s*JLPT\s*N[1-5])(?:\s*[（(:：]?\s*\d{1,3}(?:\.\d+)?\s*分?[）)]?)?/gi;
+  for (const [exam] of text.matchAll(exams)) {
+    const parts = /^日语/.test(exam) ? exam.replace(/^日语\s*/, '日语 ') : '英语 ' + exam.trim().replace(/^英语[\s:：]*(?![四六46])/, '');
+    const [item] = parseExtra('language', [parts]);
+    if (!item?.values.certificate) continue;
+    const match = entries.find(other => other.kind === 'language' &&
+      other.values.language === item.values.language && examIdentity(other.values.certificate) === examIdentity(item.values.certificate));
+    if (!match) entries.push({ ...item, source: exam.trim() });
+    else if (!match.values.score && item.values.score) match.values.score = item.values.score;
+  }
+}
+
+/** Existing archive text stays intact. Only new fields are offered for review. */
+export function extraDraft(profile: Profile): ImportDraft {
+  const notes = localImport(profile.personal.resumeNotes || '');
+  const entries = notes.entries.filter(item => isExtra(item.kind));
+  const skills = profile.entries.filter(item => item.kind === 'skill').map(entry => [entry.values.skillName, entry.values.description].join(' '));
+  languageCertificates([profile.personal.skills, ...skills].join('\n'), entries);
+  const personal: Values = {};
+  for (const key of ['summary', 'hobbies']) {
+    if (notes.personal[key] && !profile.personal[key]) personal[key] = notes.personal[key];
+  }
+  return { personal, entries: entries.filter(item => {
+    const old = profile.entries.find(entry => entry.id === defaultDestination(item, profile.entries));
+    return !old || reviewKeys(item.kind, old.values, item.values).length;
+  }) };
+}
+
 function resumeSections(text: string) {
   const blocks: { section: Section; title: string; lines: string[] }[] = [{ section: 'contact', title: '', lines: [] }];
   for (const line of text.split(/\r?\n/).map(value => value.trim()).filter(Boolean)) {
     const heading = sectionHeading(line);
-    if (heading) blocks.push({ section: heading.section, title: heading.title, lines: heading.rest ? [heading.rest] : [] });
+    if (heading?.title === '证书' && heading.rest && blocks.at(-1)?.section === 'resumeNotes' && kindOf(blocks.at(-1)!.title) === 'language') {
+      blocks.at(-1)!.lines.push(line);
+    } else if (heading) blocks.push({ section: heading.section, title: heading.title, lines: heading.rest ? [heading.rest] : [] });
     else if (blocks.at(-1)?.section === 'resumeNotes' && /^(?:荣誉|获奖|奖项)$/.test(blocks.at(-1)!.title)
       && blocks.at(-2)?.section === 'education' && recordHeader(line, 'education') && dateRange.test(line)) {
       blocks.push({ section: 'education', title: '', lines: [line] });
@@ -202,8 +283,12 @@ function resumeSections(text: string) {
 
 export function localImport(text: string, target?: Entry): ImportDraft {
   if (target) {
+    if (target.kind === 'internship') {
+      const nested = internshipSupplement(text, target);
+      if (nested) return nested;
+    }
     const input = splitDescription(text, target.kind)?.description ?? text;
-    const values = isSupplement(target.kind) ? {} : parseBlock(linesOf(input), target.kind, true);
+    const values = isSupplement(target.kind) || isExtra(target.kind) || target.kind === 'custom' ? {} : parseBlock(linesOf(input), target.kind, true);
     return { personal: {}, entries: [{ ...incoming(target.kind, values, text), targetId: target.id }] };
   }
   const entries: Incoming[] = [];
@@ -216,6 +301,12 @@ export function localImport(text: string, target?: Entry): ImportDraft {
       continue;
     }
     if (section === 'research' || section === 'skills' || section === 'resumeNotes') {
+      if (section === 'resumeNotes') {
+        const kind = kindOf(title);
+        if (isExtra(kind)) entries.push(...parseExtra(kind, lines));
+        if (/^(?:自我评价|个人优势|个人总结|summary)$/i.test(title)) personal.summary = lines.join('\n');
+        if (title === '兴趣爱好') personal.hobbies = lines.join('\n');
+      }
       const supplement = section === 'resumeNotes' ? { entries: [], remainder: [title, ...lines] } : extractSupplement(section === 'research' ? 'publication' : 'skill', lines);
       entries.push(...supplement.entries);
       if (supplement.remainder.length) personal[section] = [personal[section], supplement.remainder.join('\n')].filter(Boolean).join('\n\n');
@@ -251,7 +342,22 @@ export function localImport(text: string, target?: Entry): ImportDraft {
       }
     }
   }
+  languageCertificates(text, entries);
   return { personal: { ...readPersonal(contact.join('\n')), ...personal }, entries };
+}
+
+// Targeted internship updates also accept a whole resume or an explicitly labelled project.
+function internshipSupplement(text: string, target: Entry): ImportDraft | undefined {
+  const body = linesOf(text);
+  const scoped = body.length && projectHeading(body, 0)
+    ? ['实习经历', '公司：' + target.values.company, ...body].join('\n') : text;
+  const draft = localImport(scoped);
+  const parents = draft.entries.filter(item => item.kind === 'internship' && defaultDestination(item, [target]) === target.id);
+  if (parents.length !== 1) return;
+  const parent = parents[0];
+  const children = draft.entries.filter(item => item.parentId === parent.id);
+  if (!children.length) return;
+  return { personal: {}, entries: [{ ...parent, targetId: target.id, values: { company: target.values.company }, source: '' }, ...children] };
 }
 
 function cleanModelEntry(value: unknown, kind: Kind) {
@@ -278,12 +384,21 @@ function reconcileProjects(local: Incoming[], entries: Incoming[], candidates: I
     if (owner) {
       if (!owner.values.company) continue;
       const matches = entries.filter(item => item.kind === 'internship' && normalized(item.values.company || '') === normalized(owner.values.company));
+      const sameCompany = local.filter(item => item.kind === 'internship' && normalized(item.values.company || '') === normalized(owner.values.company));
+      if (matches.length === 1 && sameCompany.length === 1) {
+        const model = matches[0].values;
+        // One explicit employer in the source. Use the stated period when the model omitted it.
+        for (const key of ['startDate', 'endDate', 'role']) {
+          if (!model[key] && owner.values[key]) model[key] = owner.values[key];
+        }
+      }
       const matchId = defaultDestination(owner, matches);
       parent = matches.find(item => item.id === matchId);
       if (!parent) {
         // Do not turn a lab/contest credit into a new employer.
         const explicit = /^(?:公司(?:名称)?|实习单位)\s*[:：]/.test(owner.source) || owner.values.role;
-        if (matches.length || !explicit) continue;
+        if (!explicit) continue;
+        // Keep the source record for review if the model changed the role or the dates.
         parent = owner;
         entries.push(parent);
       }
@@ -302,7 +417,7 @@ function reconcileProjects(local: Incoming[], entries: Incoming[], candidates: I
       remaining.delete(item);
       for (const [key, value] of Object.entries(item.values)) if (!values[key]) values[key] = value;
       const description = item.values.description;
-      if (description && normalized(description) === normalized(values.description.replace(projectIntro, ''))) {
+      if (description && values.description && normalized(description) === normalized(values.description.replace(projectIntro, ''))) {
         values.description = description;
       }
     }
@@ -321,6 +436,10 @@ function reconcileProjects(local: Incoming[], entries: Incoming[], candidates: I
 
 export function modelImport(data: unknown, source: string, target?: Entry): ImportDraft {
   const raw = asObject(data);
+  if (target?.kind === 'internship') {
+    const nested = internshipSupplement(source, target);
+    if (nested) return nested;
+  }
   if (target) return {
     personal: {},
     entries: [{ ...incoming(target.kind, cleanModelEntry(raw.values, target.kind), source), targetId: target.id }],
@@ -337,7 +456,17 @@ export function modelImport(data: unknown, source: string, target?: Entry): Impo
       const object = asObject(item);
       const values = cleanModelEntry(object, kind);
       if (!Object.keys(values).length) continue;
-      const parent = incoming(kind, values, evidenceFor(object.source, source));
+      const evidence = evidenceFor(object.source, source);
+      if (kind === 'education') {
+        for (const key of ['keyLab', 'cadre']) {
+          const label = key === 'keyLab' ? '国家重点实验室' : '学生干部';
+          if (values[key] && !new RegExp(label + '[：:\\s]*' + values[key]).test(evidence)) delete values[key];
+        }
+        for (const key of ['schoolCountry', 'schoolProvince', 'schoolCity']) {
+          if (values[key] && !evidence.includes(values[key])) delete values[key];
+        }
+      }
+      const parent = incoming(kind, values, evidence);
       if (kind === 'project') candidates.push(parent);
       else entries.push(parent);
       if (kind !== 'internship' || !Array.isArray(object.projects)) continue;
@@ -349,7 +478,34 @@ export function modelImport(data: unknown, source: string, target?: Entry): Impo
     }
   }
   reconcileProjects(local.entries, entries, candidates, name => nonProjectText.includes(name) && !projectText.includes(name));
-  const personal = cleanValues(raw.personal, 'personal');
+  const personal = { ...local.personal, ...cleanValues(raw.personal, 'personal') };
+  for (const key of manualPersonalKeys) delete personal[key];
+  delete personal.allowRoleChange;
+  delete personal.allowLocationChange;
+  for (const key of ['idCountry','idType','gender','phoneCode']) {
+    if (personal[key] && !source.includes(personal[key])) delete personal[key];
+  }
+  for (const kind of extraKinds) {
+    const rows = local.entries.filter(item => item.kind === kind);
+    const items = raw[kind === 'campus' ? 'campuses' : kind + 's'];
+    for (const item of Array.isArray(items) ? items : []) {
+      const object = asObject(item);
+      const evidence = evidenceFor(object.source, source);
+      if (!evidence) continue;
+      const values = cleanValues(object, kind);
+      for (const [key, value] of Object.entries(values)) {
+        if (!normalized(evidence).includes(normalized(value))) delete values[key];
+        else if (key.endsWith('Date')) values[key] = normalizeDate(value);
+      }
+      if (!values[entryTitleKeys[kind]]) continue;
+      const row = incoming(kind, values, evidence);
+      const dest = defaultDestination(row, rows);
+      const existing = rows.find(item => item.id === dest);
+      if (existing) existing.values = { ...values, ...existing.values };
+      else if (dest === 'new') rows.push(row);
+    }
+    entries.push(...rows);
+  }
   for (const key of Object.keys(supplementLabels)) {
     delete personal[key];
     if (local.personal[key]) personal[key] = local.personal[key];
@@ -377,10 +533,12 @@ function evidenceFor(value: unknown, text: string) {
 }
 
 export function redactForModel(text: string) {
-  return text.replace(/(?<!\d)\d{17}[\dXx](?!\d)/g, '[证件号已移除]')
+  return text.replace(/(?:籍贯|民族|(?:居民)?身份证(?:号(?:码)?)?|证件号码?)\s*[:：]\s*[^|｜；;，,\r\n]+/g, '[个人资料已移除]')
+    .replace(/(?<!\d)\d{17}[\dXx](?!\d)/g, '[证件号已移除]')
     .replace(/(?<!\d)\d{15}(?!\d)/g, '[证件号已移除]');
 }
 
 export function reviewKeys(kind: Kind | 'personal', current: Values, proposed: Values) {
-  return fields[kind].filter(field => proposed[field.key] && proposed[field.key] !== current[field.key]);
+  return fields[kind].filter(field => proposed[field.key] && proposed[field.key] !== current[field.key]
+    && !(kind === 'language' && field.key === 'certificate' && examIdentity(current.certificate) === examIdentity(proposed.certificate)));
 }

@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>校招日期和奖学金</title>
+<style>fieldset{margin:20px} .aui-form-item{padding:8px} .aui-select{display:inline-block} .is-error{outline:1px solid red}</style>
+<form><button type="submit">保存</button></form>
+<script>
+window.committed = {};
+window.submissions = 0;
+const form = document.forms[0];
+form.onsubmit = event => {event.preventDefault(); window.submissions++};
+const item = (label,html,error=false) => '<div class="aui-form-item is-required '+(error?'is-error':'')+'"><label>'+label+'</label>'+html+'</div>';
+const date = (i,css) => '<div class="picker"><span class="aui-popover-wrapper"><input class="'+css+'" data-date-format="YYYY-MM-DD" id="day'+i+'"></span></div>';
+for (const [i,name] of ['远山大学','海湾理工大学','青岚科技'].entries()) {
+  const work=i===2;
+  form.insertAdjacentHTML('beforeend','<fieldset><legend>'+(work?'工作/实习经历':'教育经历')+'</legend>'+
+    item(work?'单位名称':'毕业院校','<input value="'+name+'">')+
+    item(work?'开始时间':'入学时间','<input value="'+['2025-09-01','2019-09-01','2026-07-01'][i]+'">')+
+    item(work?'结束时间':'毕业或预计毕业时间',date(i,'end'),true)+'</fieldset>');
+}
+for (const i of [3,4]) {
+  form.insertAdjacentHTML('beforeend','<fieldset class="scholarship-item"><legend>奖学金</legend>'+
+    item('奖学金级别','<div class="aui-select"><input readonly class="aui-input__inner" placeholder="请选择"></div>',true)+
+    item('奖学金名称','<input class="award-name">')+item('奖项等级','<input class="grade">',true)+item('获奖时间',date(i,'award-date'),true)+'</fieldset>');
+}
+for (const node of document.querySelectorAll('.grade,.aui-select input')) {
+  node.onblur=()=>{if(node.value) node.closest('.aui-form-item').classList.remove('is-error')};
+  if (!node.readOnly) continue;
+  node.onclick = () => {
+    const menu=document.createElement('ul');
+    menu.className='aui-select-dropdown';
+    for(const label of ['国家级','校级','院系级']) {
+      const row=document.createElement('li');
+      row.className='aui-select-dropdown__item';
+      row.textContent=label;
+      row.onclick=()=>{node.value=label;menu.remove()};
+      menu.append(row);
+    }
+    document.body.append(menu);
+  };
+}
+for (const node of document.querySelectorAll('.picker input')) {
+  let draft='',ready=false,reset=node.id==='day1';
+  node.onfocus=()=>requestAnimationFrame(()=>{ready=true});
+  node.oninput=()=>{if(ready)requestAnimationFrame(()=>{draft=node.value})};
+  node.onblur=()=>{
+    ready=false;
+    if (!draft || draft!==node.value) {node.value='';return}
+    if (reset) {reset=false;node.value='';draft='';return}
+    window.committed[node.id]=draft;
+    const item=node.closest('.aui-form-item');
+    if (node.classList.contains('end') || node.classList.contains('award-date')) {
+      const replacement=node.cloneNode();
+      replacement.value=draft;
+      node.replaceWith(replacement);
+    }
+    setTimeout(()=>item.classList.remove('is-error'),100);
+  };
+}
+</script>

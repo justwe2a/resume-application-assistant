@@ -206,7 +206,11 @@ test('fills selected supplements by structure, preserves existing values and rep
   assert.equal(tooLong.actions.length, 0);
   assert.match(tooLong.items[0].detail, /上限 8/);
   const existing = { ...combined, fields: [{ ...combined.fields[0], current: '网页原有资料' }] };
-  assert.equal(makeFillPlan(existing, profile, new Date(), select).actions.length, 0);
+  const different = makeFillPlan(existing, profile, new Date(), select);
+  assert.equal(different.actions.length, 0);
+  assert.equal(different.items[0].comparison.web, '网页原有资料');
+  assert.equal(different.items[0].comparison.archive, different.replacements.get(existing.fields[0].id).value);
+  assert.equal(different.items[0].comparison.archive, makeFillPlan(combined, profile, new Date(), select).actions[0].value);
 });
 
 test('repairs saved entries in place, preserves existing fields, and is safe to repeat', () => {
@@ -280,7 +284,11 @@ test('uses local evidence for fill and leaves existing, sensitive or incompatibl
   const archive = { personal: { name: '测试者', phone: '+8613800000000', email: 'test@example.com' }, entries: [{ id: 'edu', kind: 'education', values: { school: '示例大学', level: '本科', endDate: '2026-06' } }] };
   const result = makeFillPlan(scan, archive);
   assert.deepEqual(result.actions, [{ id: 'name', value: '测试者' }, { id: 'phone', value: '13800000000' }, { id: 'school', value: '示例大学' }, { id: 'level', value: 'ba' }]);
-  assert.equal(result.items.find(item => item.id === 'email').status, 'existing');
+  const mail = result.items.find(item => item.id === 'email');
+  assert.equal(mail.status, 'pending');
+  assert.equal(mail.comparison.web, 'existing@example.com');
+  assert.equal(mail.comparison.archive, 'test@example.com');
+  assert.deepEqual(result.replacements.get('email'), { id: 'email', value: 'test@example.com' });
   assert.ok(result.items.filter(item => ['emergency', 'agree', 'date'].includes(item.id)).every(item => item.status === 'pending'));
   assert.equal(matchingOption([{ label: '示例大学', value: '1' }, { label: '示例大学', value: '2' }], '示例大学'), undefined);
 });

@@ -2,9 +2,11 @@ import { cp, mkdir, readdir, unlink, writeFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { deflateSync } from 'node:zlib';
 
-if (process.platform === 'win32') await import('./build-native.mjs');
+const preview = process.argv.includes('--preview');
+if (process.platform === 'win32' && !preview) await import('./build-native.mjs');
 
-const output = new URL('../dist/', import.meta.url);
+const outdir = preview ? 'release/preview/extension' : 'dist';
+const output = new URL('../' + outdir + '/', import.meta.url);
 await mkdir(output, { recursive: true });
 for (const file of await readdir(output, { withFileTypes: true })) {
   if (file.isFile() && /^(?:chunk|documents|lib|pdf)-[A-Z\d]{8}\.js(?:\.LEGAL\.txt)?$/.test(file.name)) await unlink(new URL(file.name, output));
@@ -19,8 +21,8 @@ const shared = {
   define: { 'process.env.NODE_ENV': '"production"' },
 };
 await Promise.all([
-  build({ ...shared, entryPoints: ['src/archive.tsx', 'src/panel.tsx'], outdir: 'dist', format: 'esm', splitting: true }),
-  build({ ...shared, entryPoints: ['src/background.ts', 'src/content.ts'], outdir: 'dist', format: 'iife' }),
+  build({ ...shared, entryPoints: ['src/archive.tsx', 'src/panel.tsx'], outdir, format: 'esm', splitting: true }),
+  build({ ...shared, entryPoints: ['src/background.ts', 'src/content.ts'], outdir, format: 'iife' }),
 ]);
 
 const pdf = new URL('../node_modules/pdfjs-dist/', import.meta.url);

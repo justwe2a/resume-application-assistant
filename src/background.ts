@@ -1,6 +1,6 @@
-import { asObject, cleanProfile, emptyArchive, titleOf, type Archive } from './profile.ts';
-import { makeFillPlan, type Scan } from './fill.ts';
-import type { FillReport, Request } from './messages.ts';
+import { asObject, cleanProfile, emptyArchive, entryTitleKeys, kindLabels, titleOf, type Archive } from './profile.ts';
+import { makeFillPlan, matchingOption, profileFieldKey, type Scan } from './fill.ts';
+import type { AddTarget, FillReport, FieldRequest, Request, WriteResults } from './messages.ts';
 import { repairProjectSections } from './repair.ts';
 import type { SupplementSelection } from './supplements.ts';
 
@@ -52,14 +52,14 @@ function saveArchive(message: ArchiveMutation): Promise<Archive> {
   return save;
 }
 
-async function fill(tabId: number, selection?: SupplementSelection): Promise<FillReport> {
+async function fill(tabId: number, selection?: SupplementSelection, preview = false, firstDay = false, addOnly?: AddTarget, existingRowsOnly=false): Promise<FillReport> {
   if (fillingTabs.has(tabId)) throw new Error('这张表单正在填写。');
   fillingTabs.add(tabId);
   const time = performance.now();
   try {
     const [tab, archive] = await Promise.all([chrome.tabs.get(tabId), readArchive()]);
     if (!tab.active) throw new Error('请先切换到要填写的标签页。');
-    if (!archive.profile.entries.length && !Object.keys(archive.profile.personal).length) throw new Error('请先在求职档案里保存个人资料。');
+    if (!preview && !archive.profile.entries.length && !Object.keys(archive.profile.personal).length) throw new Error('请先在求职档案里保存个人资料。');
     if (tab.url && !/^https?:\/\//i.test(tab.url)) throw new Error('请打开企业的网申页面后再填写。');
     let documentId: string;
     try {
@@ -68,17 +68,178 @@ async function fill(tabId: number, selection?: SupplementSelection): Promise<Fil
     } catch {
       throw new Error('无法访问该页面。请在网申标签页点击浏览器工具栏里的扩展图标，再试一次。');
     }
-    const scan = await chrome.tabs.sendMessage<unknown, Scan>(tabId, { type: 'scan' }, { documentId });
+    const scanForm = () => chrome.tabs.sendMessage<unknown, Scan>(tabId, { type: 'scan' }, { documentId });
+    let scan = await scanForm();
     if (!scan?.scanId) throw new Error('表单已变化，请重新填写本页。');
-    const plan = makeFillPlan(scan, archive.profile, new Date(), selection);
-    const results: Record<string, boolean> = plan.actions.length ? await chrome.tabs.sendMessage(tabId, { type: 'apply', scanId: scan.scanId, actions: plan.actions }, { documentId }) : {};
+    if (scan.origin && tab.url && new URL(tab.url).origin !== scan.origin) throw new Error('网页地址已变化，请重新检查。');
+    const buildPlan = (page: Scan) => makeFillPlan(page, archive.profile, new Date(), selection, firstDay);
+    let plan = buildPlan(scan);
+    const origin = scan.origin;
+    const added: string[] = [];
+    let targetIds: Set<string> | undefined;
+    const stillCurrent = async () => {
+      if (scan.origin !== origin || !(await chrome.tabs.get(tabId)).active || (await readArchive()).revision !== archive.revision)
+        throw new Error('页面或档案已经变化，已停止添加。请重新检查。');
+    };
+    if (addOnly && (preview || addOnly.documentId !== documentId || addOnly.archiveRevision !== archive.revision ||
+        !plan.additions.some(a => a.kind === addOnly.kind && a.entryId === addOnly.entryId)))
+      throw new Error('待添加的记录或页面已经变化，请重新检查。');
+    // Bound the work by the initial number of missing records. Re-plan after
+    // each new row; a reused slot or a changed button must not cause more clicks.
+    const requests = preview || existingRowsOnly ? [] : plan.additions.filter(a => !addOnly || a.kind === addOnly.kind);
+    for (const request of requests) {
+      const {kind} = request;
+      for (let i=0; i < (addOnly ? 1 : request.count); i++) {
+        const next = plan.additions.find(a => a.kind === kind);
+        const buttonId = scan.adders?.[kind];
+        if (!buttonId || !next) break;
+        const previous = plan.rowSets.get(kind)!;
+        const fields = scan.fields.filter(f => f.kind === kind);
+        await stillCurrent();
+        const fresh = await chrome.tabs.sendMessage<unknown,Scan>(tabId,
+          {type:'append',kind,buttonId,fields,scanId:scan.scanId},{documentId});
+        if (!fresh?.scanId || fresh.origin !== origin) throw new Error(kindLabels[kind] + '的添加入口或页面已变化，请重新检查。');
+        scan = fresh;
+        plan = buildPlan(scan);
+        const rows = plan.rowSets.get(kind)!;
+        const row = rows.find(r => r.entryId === next.entryId);
+        const preserved = previous.every(old => {
+          const current = rows.find(r => r.entryId === old.entryId);
+          return current && old.fields.every(f => !f.current || current.fields.some(g => g.label === f.label && g.current === f.current));
+        });
+        if (rows.length !== previous.length + 1 || !preserved || !row || row.fields.some(f => f.current.trim()))
+          throw new Error('已点击添加' + kindLabels[kind] + '，未确认唯一新增空行或原记录有变化，已停止。请检查网页。');
+        const ids = new Set(row.fields.map(f => f.id));
+        if (!plan.actions.some(a => ids.has(a.id) && plan.items.some(item => item.id === a.id &&
+            item.edit?.entryId === next.entryId && item.edit?.key === entryTitleKeys[kind])))
+          throw new Error('已新增一行，但无法安全填写' + kindLabels[kind] + '名称。请在网页核对。');
+        if (addOnly) targetIds = ids;
+        added.push(next.title);
+      }
+    }
+    if (requests.length) await stillCurrent();
+    if (addOnly && !targetIds) throw new Error('未找到可安全添加的记录，请重新检查。');
+    const results: WriteResults = {};
+    // Selecting an issuer may lock the language, clear a certificate or insert
+    // controls. Never apply actions from the old scan after that selection.
+    const issuer = plan.actions.find(action => action.key === 'idCountry');
+    if (!preview && !addOnly && issuer) {
+      const initial = scan;
+      const first: WriteResults = await chrome.tabs.sendMessage(tabId, { type: 'apply', scanId: scan.scanId, actions: [issuer] }, { documentId });
+      scan = await scanForm();
+      if (!scan?.scanId || scan.origin !== initial.origin || !(await chrome.tabs.get(tabId)).active ||
+          (await readArchive()).revision !== archive.revision) throw new Error('签发地区选择后页面或档案已变化，请重新检查。');
+      plan = buildPlan(scan);
+      const regions = scan.fields.filter(field => !field.kind && (field.id === issuer.id || profileFieldKey('personal', field.label) === 'idCountry'));
+      if (regions.length !== 1) throw new Error('签发地区选择后页面结构已变化，请重新检查。');
+      const region = regions[0];
+      const retained = matchingOption([{label: region.current, value:'@row:0'}], issuer.value, 'idCountry');
+      results[region.id] = first[issuer.id] === true && retained ? true :
+        typeof first[issuer.id] === 'string' ? first[issuer.id] : '请核对网页的签发地区及联动字段';
+      plan.actions = plan.actions.filter(action => action.id !== region.id);
+      // A cleared manual answer must not be replaced with a different archive value.
+      const originalFields = new Map(initial.fields.map(field => [field.id,field]));
+      for (const action of plan.actions) {
+        const field = scan.fields.find(f => f.id === action.id)!;
+        const previous = originalFields.get(field.id);
+        if (!previous) {
+          if (initial.fields.some(f => f.kind === field.kind && f.label === field.label && f.current))
+            results[action.id] = '网页重建了已有字段，请核对后填写';
+          continue;
+        }
+        if (!previous.current) continue;
+        const oldLabel = previous.options?.find(o => o.value === previous.current)?.label || previous.current;
+        const newLabel = field.options?.find(o => o.value === action.value)?.label || action.value;
+        if (previous.label !== field.label || previous.kind !== field.kind || !matchingOption([{label:oldLabel, value:'@row:0'}], newLabel, action.key)) {
+          results[action.id] = '签发地区联动清空了原有内容，请核对后填写';
+        }
+      }
+      if (plan.afterIdType && originalFields.get(plan.afterIdType.numberId)?.current) plan.afterIdType = undefined;
+    }
+    const remaining = plan.actions.filter(action => !results[action.id] && (!targetIds || targetIds.has(action.id)));
+    if (!preview && remaining.length) Object.assign(results, await chrome.tabs.sendMessage(tabId, { type: 'apply', scanId: scan.scanId, actions: remaining }, { documentId }));
     const tried = new Set(plan.actions.map(action => action.id));
-    const items = plan.items.map(item => tried.has(item.id)
-      ? results?.[item.id] ? { ...item, status: 'filled' as const, detail: '已验证' } : { ...item, detail: '网页没有保留写入值，请手动填写' }
-      : item);
+    for (const id of Object.keys(results)) tried.add(id);
+    // Only a full fill can continue to a dependent identity field. Never send a
+    // number based on an intended selection or when the original input changed.
+    if (!preview && !addOnly && plan.afterIdType) {
+      const { typeId, numberId } = plan.afterIdType;
+      tried.add(numberId);
+      results[numberId] = '网页未确认居民身份证类型，号码未填写';
+      if (results[typeId] === true) {
+        const fresh = await chrome.tabs.sendMessage<unknown, Scan>(tabId,
+          { type: 'recheck', scanId: scan.scanId, id: numberId }, { documentId }).catch(() => undefined);
+        if (fresh?.scanId && fresh.origin === scan.origin && (await chrome.tabs.get(tabId)).active &&
+            (await readArchive()).revision === archive.revision) {
+          const next = makeFillPlan(fresh, archive.profile, new Date(), selection, firstDay);
+          const action = next.actions.find(candidate => candidate.id === numberId);
+          const type = fresh.fields.find(field => field.id === typeId);
+          const number = fresh.fields.find(field => field.id === numberId);
+          const label = type?.options?.find(option => option.value === type.current)?.label || type?.current;
+          if (action && type && number && type.formId === number.formId && label
+              && matchingOption([{label, value:'@row:0'}], '居民身份证', 'idType')
+              && next.items.some(row => row.id === numberId && row.edit?.key === 'idNumber')
+              && next.items.some(row => row.id === typeId && row.status === 'existing')) {
+            const verified = await chrome.tabs.sendMessage(tabId, { type: 'apply', scanId: scan.scanId, actions: [action] }, { documentId });
+            results[numberId] = verified?.[numberId] === true ? true : '网页未保留证件号码，请检查';
+          }
+        }
+      }
+    }
+    const items = plan.items.map(item => {
+      if (!tried.has(item.id)) return item;
+      if (targetIds && !targetIds.has(item.id)) return { ...item, detail: '本次仅填写新增记录，此项未改动' };
+      if (preview) return { ...item, status: 'ready' as const, detail: item.preview || '已匹配档案，尚未写入' };
+      const result = results?.[item.id];
+      if (!result) return { ...item, detail: '网页已变化，请重新检查' };
+      if (typeof result === 'string') return { ...item, status: 'pending' as const, detail: result };
+      const rankNote = result === true ? item.rankNote : result.rankNote;
+      return { ...item, status: 'filled' as const, rankNote, detail: rankNote || (item.reviewDate ? '已回读，按当月 1 日补齐，请核对' : '已回读确认') };
+    });
     const covered = new Set(items.flatMap(item => item.status === 'pending' ? [] : plan.coverage.get(item.id) || []));
     const remainingSupplements = plan.supplements.filter(entry => !covered.has(entry.id)).map(titleOf);
-    return { items, documentId, scanId: scan.scanId, tabId, skippedFrames: scan.skippedFrames, elapsed: Math.round(performance.now() - time), remainingSupplements };
+    const notice = targetIds ? '已添加「' + added[0] + '」，已回读 ' +
+      items.filter(row => targetIds.has(row.id) && row.status === 'filled').length + ' / ' + targetIds.size + ' 项。'
+      : added.length ? '已添加 ' + added.length + ' 条记录，请核对填写结果。' : undefined;
+    return { preview, items, documentId, scanId: scan.scanId, archiveRevision: archive.revision, tabId, skippedFrames: scan.skippedFrames, elapsed: Math.round(performance.now() - time), remainingSupplements, remainingAwards: plan.remainingAwards, additions:plan.additions, notice };
+  } finally {
+    fillingTabs.delete(tabId);
+  }
+}
+
+async function writeField(request: FieldRequest) {
+  const { tabId, documentId, scanId, id } = request;
+  if (fillingTabs.has(tabId)) throw new Error('这张表单正在填写。');
+  fillingTabs.add(tabId);
+  const stale = '网页或档案已变化，请重新检查本页后再操作。';
+  try {
+    const [tab, archive] = await Promise.all([chrome.tabs.get(tabId), readArchive()]);
+    if (!tab.active || archive.revision !== request.archiveRevision) throw new Error(stale);
+    const scan = await chrome.tabs.sendMessage<unknown, Scan>(tabId, { type: 'recheck', scanId, id }, { documentId }).catch(() => undefined);
+    if (!scan?.scanId || (tab.url && new URL(tab.url).origin !== scan.origin)) throw new Error(stale);
+    // Recompute the record and formatted value locally. The panel cannot supply a write action.
+    const plan = makeFillPlan(scan, archive.profile, new Date(), request.selection, request.firstDay);
+    const item = plan.items.find(row => row.id === id);
+    if (!item || item.label !== request.label) throw new Error(stale);
+    const expected = scan.fields.find(field => field.id === id)?.current;
+    let command;
+    if (request.type === 'fillOne') {
+      const action = plan.actions.find(candidate => candidate.id === id);
+      if (!action || expected?.trim() || item.preview !== request.preview || item.edit?.key !== request.edit?.key ||
+        item.edit?.kind !== request.edit?.kind || item.edit?.entryId !== request.edit?.entryId) throw new Error(stale);
+      command = { type: 'apply', scanId, actions: [action] };
+    } else {
+      const { comparison } = request;
+      const current = item.comparison;
+      const action = plan.replacements.get(id);
+      if (!expected?.trim() || !action || !current?.target ||
+        current.web !== comparison.web || current.archive !== comparison.archive ||
+        current.source !== comparison.source || current.target !== comparison.target) throw new Error(stale);
+      command = { type: 'replace', scanId, action, expected };
+    }
+    const result = await chrome.tabs.sendMessage(tabId, command, { documentId }).catch(() => undefined);
+    if (result?.[id] !== true && !result?.[id]?.rankNote) throw new Error(result?.[id] || stale);
+    return true;
   } finally {
     fillingTabs.delete(tabId);
   }
@@ -86,14 +247,16 @@ async function fill(tabId: number, selection?: SupplementSelection): Promise<Fil
 
 chrome.runtime.onMessage.addListener((message: Request, sender, reply) => {
   if (sender.id !== chrome.runtime.id || ![chrome.runtime.getURL('archive.html'), chrome.runtime.getURL('panel.html')].some(url => sender.url?.split(/[?#]/)[0] === url)) return;
-  if (!message || !['archive', 'save', 'repair', 'undoRepair', 'fill', 'locate'].includes(message.type)) return;
+  if (!message || !['archive', 'save', 'repair', 'undoRepair', 'fill', 'fillOne', 'replace', 'locate'].includes(message.type)) return;
   const tasks = async () => {
     switch (message.type) {
       case 'archive': return readArchive();
       case 'repair':
       case 'undoRepair':
       case 'save': return saveArchive(message);
-      case 'fill': return fill(message.tabId, message.selection);
+      case 'fill': return fill(message.tabId, message.selection, message.preview, message.firstDay, message.addOnly, message.existingRowsOnly);
+      case 'fillOne':
+      case 'replace': return writeField(message);
       case 'locate': return chrome.tabs.sendMessage(message.tabId, { type: 'locate', scanId: message.scanId, id: message.id }, { documentId: message.documentId });
     }
   };

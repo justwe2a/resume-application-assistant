@@ -1,0 +1,83 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>校招下拉框联动测试</title>
+<style>
+.aui-form-item {margin: 28px 0}
+.aui-select {display: inline-block}
+input {width: 130px}
+.aui-select-dropdown {position: absolute; margin: 0; padding: 0; background: white; list-style: none}
+</style>
+<form>
+  <fieldset><legend>基本信息</legend>
+    <div class="aui-form-item"><label>性别</label><span id="gender" data-options="男|女"></span></div>
+    <div class="aui-form-item"><label>证件签发国家/地区</label><span id="issuer" data-options="中国大陆|中国台湾|中国香港|中国澳门"></span></div>
+    <div class="aui-form-item"><label>证件</label><span id="type" data-options="护照|居民身份证|社保|其他"></span><input id="number"></div>
+  </fieldset>
+  <fieldset><legend>教育经历</legend>
+    <label>毕业院校<input value="示例大学"></label>
+    <div class="aui-form-item is-error"><label>毕业院校所在国家/地区</label>
+      <span id="country" data-options="中国|France"></span><span id="province" data-options="北京|江苏省"></span><span id="city" data-options="南京市|苏州市"></span>
+    </div>
+    <div class="aui-form-item"><label>学习形式</label><span id="mode" data-options="全日制|非全日制"></span></div>
+    <div class="aui-form-item"><label>学习成绩排名</label><span id="rank" data-options="TOP5%|TOP10%|TOP20%|TOP25%|TOP50%|其他"></span></div>
+  </fieldset>
+  <fieldset><legend>奖学金</legend>
+    <div class="aui-form-item"><label>奖学金级别</label><span id="scope" data-options="国家级|校级|院系级"></span></div>
+    <label>奖学金名称<input id="award" value="远山硕士研究生学业学金"></label>
+    <label>奖项等级<input id="grade"></label>
+    <label>获奖时间<input type="month" id="awardDate"></label>
+  </fieldset>
+  <fieldset><legend>语言能力</legend>
+    <div class="aui-form-item"><label>语言名称</label><span id="language" data-options="简体中文|繁体中文"></span></div>
+    <div class="aui-form-item"><label>证书</label><span id="examPicker" data-options="英语四级|英语六级"></span></div>
+  </fieldset>
+  <button>保存</button>
+</form>
+<script>
+window.submissions = 0;
+document.forms[0].onsubmit = event => {event.preventDefault(); window.submissions++};
+window.selected = {};
+for (const box of document.querySelectorAll('[data-options]')) {
+  box.className = 'aui-select';
+  box.innerHTML = '<input readonly class="aui-input__inner" placeholder="请选择"><span class="aui-input__suffix"><i class="aui-select__caret is-reverse">⌄</i></span>';
+  const input = box.querySelector('input');
+  if (box.id === 'examPicker') {
+    input.id = 'exam';
+    input.value = 'CET-6';
+  }
+  const arrow = box.querySelector('i');
+  input.disabled = ['city','province'].includes(box.id);
+  let menu;
+  const close = () => {
+    menu?.remove();
+    menu = undefined;
+    input.readOnly = true;
+    arrow.classList.add('is-reverse');
+  };
+  input.onclick = () => {
+    if (menu) return close();
+    input.readOnly = false;
+    arrow.classList.remove('is-reverse');
+    menu = document.createElement('ul');
+    menu.className = 'aui-select-dropdown';
+    const rect = input.getBoundingClientRect();
+    Object.assign(menu.style, {left: rect.left + 'px', top: rect.bottom + scrollY + 'px', width: rect.width + 'px'});
+    for (const label of box.dataset.options.split('|')) {
+      const row = document.createElement('li');
+      row.textContent = label;
+      row.onclick = () => {
+        setTimeout(() => {
+          input.value = window.selected[box.id] = label;
+          close();
+          if (box.id === 'country') document.querySelector('#province input').disabled = false;
+          if (box.id === 'province') document.querySelector('#city input').disabled = false;
+          if (box.id === 'city') box.closest('.aui-form-item').classList.remove('is-error');
+        }, 90);
+      };
+      menu.append(row);
+    }
+    document.body.append(menu);
+  };
+  if (['country','mode','rank'].includes(box.id)) input.click();
+}
+</script>

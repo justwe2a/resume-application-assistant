@@ -63,8 +63,13 @@ export function ImportDialog({ profile, target, initialDraft, preferences, onClo
   const personalKeys = projectsOnly ? [] : personalOverride ?? (draft ? reviewKeys('personal', profile.personal, draft.personal).filter(field => !profile.personal[field.key]).map(field => field.key) : []);
   const choices = Object.fromEntries(rows.map(({ item, destination, accepted }) => [item.id, { destination, accepted }]));
   const next = draft ? acceptImport(profile, draft, personalKeys, choices) : undefined;
-  const unresolved = rows.filter(row => !row.destination && (row.item.kind === 'project' ||
-    rows.some(child => child.item.parentId === row.item.id)));
+  const unresolved = rows.filter(row => {
+    const hasChildren = rows.some(child => child.item.parentId === row.item.id && child.destination !== 'skip');
+    if (row.destination === 'new' && (row.item.kind === 'project' || hasChildren)) {
+      return !row.accepted.includes(row.item.kind === 'project' ? 'name' : 'company');
+    }
+    return !row.destination && (row.item.kind === 'project' || rows.some(child => child.item.parentId === row.item.id));
+  });
   const changed = !!next && JSON.stringify(profile) !== JSON.stringify(next);
   const showDraft = (newDraft: ImportDraft) => { setDraft(newDraft); setProjectsOnly(false); setAllEdits({}); setProjectEdits({}); setPersonalOverride(undefined); setFailure(''); };
 
@@ -158,7 +163,7 @@ export function ImportDialog({ profile, target, initialDraft, preferences, onClo
           {row.item.source && <details className="excerpt"><summary>查看原文</summary><pre>{row.item.source}</pre></details>}
         </section>)}
         {!rows.length && !Object.keys(draft.personal).length && <p className="feedback warning">{initialDraft ? '没有识别到新的待审核条目。可以查看旧版原文或手动新增记录。' : '暂未从这段文字识别到档案字段。可以返回补充标题或改用手动录入。'}</p>}
-        {!!unresolved.length && <p className="feedback warning" role="alert">请为「{unresolved.map(row => titleOf(row.item)).join('」「')}」选择保存位置或明确跳过。</p>}
+        {!!unresolved.length && <p className="feedback warning" role="alert">请为「{unresolved.map(row => titleOf(row.item)).join('」「')}」选择保存位置并勾选名称，或明确跳过。</p>}
         <div className="split-actions"><button className="button secondary" disabled={!!status} onClick={() => initialDraft ? onClose() : setDraft(undefined)}>{initialDraft ? '关闭' : '返回原文'}</button><button className="button primary" disabled={!changed || !!status || !!unresolved.length} onClick={() => void save()}>保存已选变更</button></div>
       </>}
       {status && <p className="feedback" role="status">{status}</p>}

@@ -68,7 +68,7 @@ export async function requestDraft(preview: Preview, targetKind?: Kind): Promise
     const fenced = content.match(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i);
     try {
       const draft = asObject(JSON.parse(fenced?.[1] ?? content));
-      const keys = targetKind ? ['values'] : ['personal', 'education', 'internships', 'projects', 'publications'];
+      const keys = targetKind ? ['values'] : ['personal', 'education', 'internships', 'projects', 'publications', 'languages', 'competitions', 'scholarships', 'certificates', 'patents', 'conferences', 'campuses'];
       if (keys.some(key => Object.hasOwn(draft, key))) return draft;
     } catch {
       // Report a format error without echoing any resume text from the provider.
