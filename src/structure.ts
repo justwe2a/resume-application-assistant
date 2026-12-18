@@ -1,5 +1,6 @@
 import { profileFieldKey } from './fill.ts';
-import { fields, type Kind } from './profile.ts';
+import { entryTitleKeys, fields, type Kind } from './profile.ts';
+import type { ScannedField } from './fill.ts';
 
 const sections: Record<string,Kind> = {
   education:'education', educationexperience:'education', school:'education',
@@ -65,8 +66,51 @@ export function surroundingRow(node:Element) {
 }
 
 const controls = 'input:not([type=hidden]),select,textarea,[role=combobox],[role=listbox],[role=radio]';
+// Many form builders use ordinary divs for section titles, with an optional
+// hint next to the title. Do not treat the first input label as a section.
+export function plainHeading(box:Element) {
+  const head=box.firstElementChild;
+  if (!head || head.matches(controls+',label,[class*="label" i]') || head.querySelector(controls) ||
+      box.matches('.aui-form-item,.el-form-item,.ant-form-item,.form-item,.form-group,[data-field],label')) return '';
+  const title=(head.firstChild?.textContent || head.textContent || '').trim()
+    .replace(/\s*[-–—#第]?\s*\d+\s*(?:[（(][^()（）]*[）)])?$/,'').trim();
+  if (title==='项目') return '项目经历';
+  return /^(?:教育经历|教育背景|工作\/实习经历|工作经历|实习经历|项目经历|项目经验|校园经历|语言水平|语言能力|荣誉|竞赛|论文|证书|奖学金|紧急联系人|家庭成员|推荐人|education|work experience|projects|languages|publications|honors)$/i.test(title) ? title : '';
+}
+
+// Walk outwards from a record's title, stopping where a second record
+// starts. A shared form, field order or a repeated label alone is not proof.
+export function groupCards(fields:ScannedField[], elementOf:(f:ScannedField)=>Element) {
+  const owners=new Map<Element,ScannedField|null>();
+  for (const f of fields) {
+    if (!f.kind || profileFieldKey(f.kind,f.label)!==entryTitleKeys[f.kind]) continue;
+    for (let el=elementOf(f).parentElement;el && !el.matches('form,body,html');el=el.parentElement)
+      owners.set(el,owners.has(el) ? null : f);
+  }
+  for (const f of fields) {
+    if (f.blocked || f.kind || profileFieldKey('personal',f.label)) continue;
+    for (let el=elementOf(f).parentElement;el && !el.matches('form,body,html');el=el.parentElement) {
+      if (!owners.has(el)) continue;
+      const title=owners.get(el);
+      if (!title?.kind || title.formId!==f.formId || f.groupId!==title.groupId || !profileFieldKey(title.kind,f.label)) break;
+      f.kind=title.kind;
+      break;
+    }
+  }
+}
 const cleanLabel = (raw:string) => raw.trim().replace(/^[*＊\s]+|[：:*＊\s]+$/g,'').trim();
 export const generic = (value:string) => /^(?:filter select|search|选择|搜索|请输入|请选择|select|search input|select input|请选择或输入)?$/i.test(value.trim());
+// A field's label may sit outside both the search input and its counter.
+// Only use a sibling label belonging to this control, never a neighbouring row.
+export function fieldPrompt(node:Element) {
+  const wrap=node.closest('[class*="field-control-wrap"],[class*="form-item-control"],[class*="field-content"]');
+  const prev=wrap?.previousElementSibling;
+  if (!prev || prev.matches(controls) || prev.querySelector(controls) ||
+      !prev.matches('label,[class*="label" i],[data-label]')) return;
+  const text=prev.textContent?.trim() || '';
+  const label=cleanLabel(text);
+  if (label && label.length<=48) return {label,required:/[*＊]/.test(text) || !!prev.querySelector('[class*="required"]')};
+}
 export function nearbyPrompt(node: Element) {
   const own = node.getAttribute('aria-label') || '';
   const root = node.getRootNode() as Document | ShadowRoot;
@@ -91,14 +135,45 @@ export function nearbyPrompt(node: Element) {
   return {label:fallback,required};
 }
 
+export const choiceRoot='[role=combobox],[aria-haspopup=listbox],[role=button]:has(input:not([type=hidden])),[class*="select-mode-single"] > [class*="select-selection"]';
+export function choiceLabel(node:HTMLElement, label:string) {
+  // A level selector and a lab-name editor can sit inside separate wrappers
+  // under the same label. A disabled editor is still evidence of the pair.
+  if (!label || label==='实验室') {
+    for (let el=node.parentElement;el && !el.matches('body,html,form');el=el.parentElement) {
+      const siblings=[...el.querySelectorAll<HTMLInputElement>('input:not([type=hidden]),textarea,select')].filter(input=>!node.contains(input));
+      if (!siblings.length) continue;
+      const other=siblings[0];
+      if (siblings.length===1 && !other.closest(choiceRoot) &&
+          /^(?:请输入|请填写)?实验室(?:名称)?$/.test(other.getAttribute('aria-label') || other.placeholder || '') &&
+          (label==='实验室' || /^实验室(?:名称)?$/.test(nearbyPrompt(el).label))) return '实验室级别';
+      break;
+    }
+  }
+  if (!/^(?:实验室|手机号码|手机|联系电话|手机号|证件号码?)$/.test(label)) return label;
+  const display=(node.innerText || node.textContent || '').replace(/[\s\uE000-\uF8FF]/g,'');
+  if (/^证件/.test(label) && /^(?:请选择证件类型|(?:中华人民共和国|中国大陆)?(?:居民)?身份证|护照|港澳居民来往内地通行证)$/.test(display)) return '证件类型';
+  if (/手机|电话/.test(label) && /^\+?\d{1,3}$/.test(display)) return '手机国际区号';
+  for (let el=node.parentElement;el && !el.matches('body,html');el=el.parentElement) {
+    const others=[...el.querySelectorAll<HTMLInputElement>('input[placeholder]:not([type=hidden])')].filter(input=>!node.contains(input) && input.placeholder && input.getClientRects().length);
+    if (!others.length) continue;
+    if (others.length!==1 || others[0].closest(choiceRoot)) break;
+    const hint=others[0].placeholder;
+    if (label==='实验室' && /实验室/.test(hint)) return '实验室级别';
+    if (/^证件/.test(label) && /证件号|身份证号/.test(hint)) return '证件类型';
+    if (/手机|电话/.test(label) && /手机|电话/.test(hint)) return '手机国际区号';
+    break;
+  }
+  return label;
+}
 export function compositeIdentity(node:Element) {
   for (let el=node.parentElement;el && !el.matches('form,body,html');el=el.parentElement) {
-    const choices = el.querySelectorAll('[role=combobox],select');
+    const choices = el.querySelectorAll(choiceRoot+',select');
     if (choices.length > 1) break;
-    const inputs = [...el.querySelectorAll('input:not([type]),input[type=text],input[type=tel]')].filter(input=>!input.closest('[role=combobox]'));
+    const inputs = [...el.querySelectorAll('input:not([type]),input[type=text],input[type=tel]')].filter(input=>!input.closest(choiceRoot));
     if (inputs.length > 1) break;
     if (inputs.length === 1 && choices.length === 1 &&
-        /^(?:个人证件|身份证件|证件信息)\s*[*＊：:]?/.test(el.textContent?.trim() || '')) {
+        /^[*＊\s]*(?:个人证件|身份证件|证件信息|证件号码?)\s*[*＊：:]?/.test(el.textContent?.trim() || '')) {
       return choices[0]===node ? '证件类型' : inputs[0]===node ? '证件号码' : '';
     }
   }

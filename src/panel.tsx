@@ -19,17 +19,19 @@ function Panel() {
   const [tabId, setTabId] = useState<number>();
   const [target, setTarget] = useState('');
   const [filter, setFilter] = useState<ItemStatus>('pending');
-  const [operation, setOperation] = useState<'scan' | 'fill' | 'replace'>();
+  const [operation, setOperation] = useState<'scan' | 'fill' | 'replace' | 'menus'>();
   const [replacing, setReplacing] = useState<string>();
   const busy = !!operation;
   const statuses: ItemStatus[] = ['pending', report?.preview ? 'ready' : 'filled', 'existing'];
   const [failure, setFailure] = useState('');
   const [supplements, setSupplements] = useState<Entry[]>();
   const [excluded, setExcluded] = useState<Set<string>>(() => new Set());
+  const [skipPapersFor, setSkipPapersFor] = useState<number>();
+  const skipPublications = tabId !== undefined && skipPapersFor === tabId;
   const [firstDay, setFirstDay] = useState(false);
   const [allowGeneric, setAllowGeneric] = useState(false);
-  const selected = supplements?.filter(entry => !excluded.has(entry.id)) || [];
-  const selection = supplements ? { ids: selected.map(entry => entry.id), allowGeneric } : undefined;
+  const selected = supplements?.filter(entry => !excluded.has(entry.id) && !(skipPublications && entry.kind==='publication')) || [];
+  const selection = supplements ? { ids: selected.map(entry => entry.id), allowGeneric, skipPublications } : undefined;
 
   useEffect(() => {
     async function currentTab() {
@@ -60,10 +62,10 @@ function Panel() {
     return () => chrome.storage.onChanged.removeListener(changed);
   }, []);
 
-  async function fill(preview = false, addition?: Addition, existingRowsOnly=false) {
+  async function fill(preview:boolean|'menus' = false, addition?: Addition, existingRowsOnly=false) {
     if (tabId === undefined || busy || (addition && !report)) return;
     const addOnly = addition && report ? { documentId:report.documentId, archiveRevision:report.archiveRevision, kind:addition.kind, entryId:addition.entryId } : undefined;
-    setOperation(preview ? 'scan' : 'fill'); setFailure(''); setReport(undefined);
+    setOperation(preview==='menus' ? 'menus' : preview ? 'scan' : 'fill'); setFailure(''); setReport(undefined);
     try {
       const result = await send<FillReport>({ type: 'fill', tabId, selection, preview, firstDay, addOnly, existingRowsOnly });
       setReport(result); setFilter(addOnly && result.items.some(i => i.status === 'filled') ? 'filled' :
@@ -151,7 +153,13 @@ function Panel() {
   const results = report?.items.filter(item => item.status === filter).sort((a, b) =>
     Number(!!b.comparison) - Number(!!a.comparison) || Number(b.required) - Number(a.required)) || [];
   const awards = new Map<string, FillItem[]>();
+  const unmatched = new Map<string, FillItem[]>();
   for (const row of results) {
+    if (row.status==='pending' && row.unmatchedProject) {
+      const group=row.unmatchedProject.id;
+      if (!unmatched.has(group)) unmatched.set(group,[]);
+      unmatched.get(group)!.push(row);
+    }
     const id = row.edit?.entryId;
     if (row.status === 'ready' && row.edit?.kind === 'scholarship' && id) {
       if (!awards.has(id)) awards.set(id, []);
@@ -166,6 +174,7 @@ function Panel() {
         <button className="button secondary" disabled={busy || tabId === undefined} onClick={() => void fill(true)}>{operation === 'scan' ? '检查中…' : '检查本页'}</button>
         <button className="button primary" disabled={busy || tabId === undefined} onClick={() => void fill()}><Icon name="bolt" size={18}/>{operation === 'fill' ? '正在填写…' : '填写本页'}</button>
       </div>
+      <button className="button subtle" disabled={busy || tabId===undefined} onClick={()=>void fill('menus')}>{operation==='menus'?'正在检查下拉选项…':'检查下拉选项（不填写）'}</button>
       <label className="choice-line date-preference">
         <input type="checkbox" checked={firstDay} disabled={busy} onChange={event => {
           const enabled = event.target.checked;
@@ -174,6 +183,13 @@ function Panel() {
         }}/>
         <span>经历日期必须填到日时，缺日补为 1 日</span>
       </label>
+      {supplements?.some(entry=>entry.kind==='publication') && <label className="choice-line date-preference">
+        <input type="checkbox" disabled={busy || tabId===undefined} checked={skipPublications} onChange={event=>{
+          setSkipPapersFor(event.target.checked ? tabId : undefined);
+          setReport(undefined);
+        }}/>
+        <span>本次跳过论文</span>
+      </label>}
       <button className="button subtle" onClick={() => void chrome.runtime.openOptionsPage()}>打开求职档案<Icon name="arrow" size={16}/></button>
     </section>
     {!!supplements?.length && <details className="panel-selection">
@@ -181,7 +197,7 @@ function Panel() {
       {(['publication', 'skill'] as const).map(kind => {
         const entries = supplements.filter(entry => entry.kind === kind);
         return entries.length ? <fieldset key={kind}><legend>{kindLabels[kind]}</legend>{entries.map(entry => <label className="choice-line" key={entry.id}>
-          <input type="checkbox" disabled={busy} checked={!excluded.has(entry.id)} onChange={event => {
+          <input type="checkbox" disabled={busy || (kind==='publication' && skipPublications)} checked={!excluded.has(entry.id) && !(kind==='publication' && skipPublications)} onChange={event => {
             const checked = event.target.checked;
             setReport(undefined);
             setExcluded(previous => {
@@ -221,7 +237,22 @@ function Panel() {
       {!!report.remainingAwards.length && !report.additions.some(a => a.kind === 'scholarship'||a.combinedAwards) && <details className="excerpt"><summary>{report.remainingAwards.length} 条奖学金未对应到网页</summary><ul>{report.remainingAwards.map((title, index) => <li key={index}>{title}</li>)}</ul>请先核对已有记录和网页的添加入口。</details>}
       {[...awards].map(([id, rows]) => rows.length > 1 && <button key={id} className="button secondary" disabled={busy}
         onClick={() => void writeField(rows[0], true)}>补齐「{rows[0].label.split(' · ')[0]}」的 {rows.length} 个空项</button>)}
-      <ul className="results-list">{results.map(item => <li key={item.id} className={item.comparison && item.status === 'pending' ? 'result-item difference' : 'result-item'}><button className="result-row" disabled={busy} onClick={() => void locate(item.id)}><span><strong>{item.label}{item.required && <small>必填</small>}{item.reviewDate && <small>日期待核对</small>}</strong><span>{item.detail}</span></span><Icon name="arrow" size={16}/></button>
+      <ul className="results-list">{results.map(item => {
+        const project=item.unmatchedProject;
+        const rows=project && unmatched.get(project.id);
+        if (project && rows && rows.length>1) {
+          if (item!==rows[0]) return null;
+          return <li className="unmatched-project" key={project.id}><details>
+            <summary>{project.label} · {rows.length} 项待核对
+              <strong>{project.title}</strong><span>{item.detail}</span>
+            </summary>
+            {rows.map(row=><button key={row.id} className="result-row" disabled={busy} onClick={()=>void locate(row.id)}>
+              <strong>{row.label}{row.required && <small>必填</small>}</strong><Icon name="arrow" size={16}/>
+            </button>)}
+            {item.edit && <button className="text-button" onClick={()=>openField(item.edit!)}>核对项目档案</button>}
+          </details></li>;
+        }
+        return <li key={item.id} className={item.comparison && item.status === 'pending' ? 'result-item difference' : 'result-item'}><button className="result-row" disabled={busy} onClick={() => void locate(item.id)}><span><strong>{item.label}{item.required && <small>必填</small>}{item.reviewDate && <small>日期待核对</small>}</strong><span>{item.detail}</span></span><Icon name="arrow" size={16}/></button>
         {item.status === 'ready' && <button className="text-button edit-field" aria-label={'只填此项 ' + item.label} disabled={busy} onClick={() => void writeField(item)}>{replacing === item.id ? '填写中…' : '只填此项'}</button>}
         {item.comparison && item.status === 'pending' && <div className="comparison">
           <dl><dt>网页当前内容</dt><dd>{item.comparison.web}</dd></dl>
@@ -236,7 +267,7 @@ function Panel() {
           </div>
         </div>}
         {item.edit && !item.comparison && item.status === 'pending' && <button className="text-button edit-field" aria-label={'补录 ' + item.label} onClick={() => openField(item.edit!)}>{item.edit.kind === 'custom' ? '专属字段' : item.edit.key ? '补录' : '核对档案'}</button>}
-      </li>)}</ul>
+      </li>})}</ul>
     </section>}
     {!report && !failure && <p className="panel-note"><Icon name="shield" size={18}/>检查本页只读。填写时保留已有值，请自行复核和提交。</p>}
   </main>;

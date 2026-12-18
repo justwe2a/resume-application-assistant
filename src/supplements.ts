@@ -3,9 +3,11 @@ import { cleanValues, legacyIdentity, legacyKeys, normalizeDate, titleOf, type E
 const paperHeading = /^(?:(?:\d+[.)、]|\[-?\d+\]|[-*•])\s*)?(?:论文(?:题目|标题|名称)|Paper Title|Publication Title)\s*[:：]\s*/i;
 const paperDetail = /^(?:研究(?:内容|工作|贡献|简介)|论文(?:摘要|简介)|个人贡献|摘要|贡献|Abstract|Contribution)\s*[:：]\s*/i;
 const paperMetadata: [string, RegExp][] = [
-  ['venue', /^(?:期刊(?:名称)?|会议(?:名称)?|期刊或会议|发表刊物|发表期刊|发表会议|刊物|Venue|Journal|Conference)\s*[:：]\s*/i],
+  ['venue', /^(?:期刊(?:名称)?|会议(?:名称)?|期刊或会议|发表刊物|发表期刊|发表会议|发表渠道|刊物|Venue|Journal|Conference)\s*[:：]\s*/i],
   ['status', /^(?:发表状态|投稿状态|状态|Status)\s*[:：]\s*/i],
-  ['contributor', /^(?:作者身份|作者角色|作者排序|署名|作者|Author Role)\s*[:：]\s*/i],
+  ['contributor', /^(?:作者身份|作者角色|作者排序|作者顺序|署名|作者|Author Role)\s*[:：]\s*/i],
+  ['paperLink', /^(?:论文链接|论文地址|Paper URL)\s*[:：]\s*/i],
+  ['impactFactor', /^(?:期刊影响因子|影响因子|Impact Factor)\s*[:：]\s*/i],
   ['publishedDate', /^(?:发表(?:时间|日期|年月)|出版(?:时间|日期|年月)|Publication Date|Published Date)\s*[:：]\s*/i],
   ['period', /^(?:研究(?:起止)?(?:时间|日期)|起止时间|Research Period)\s*[:：]\s*/i],
   ['doi', /^DOI\s*[:：]\s*/i],
@@ -179,7 +181,7 @@ export function legacyDraft(profile: Profile, kind: SupplementKind): ImportDraft
   return { personal: {}, legacy, entries: entries.filter(entry => !reviewed.has(legacyIdentity(entry))) };
 }
 
-export type SupplementSelection = { ids: string[]; allowGeneric: boolean };
+export type SupplementSelection = { ids: string[]; allowGeneric: boolean; skipPublications?: boolean };
 
 export function formatSupplement(entries: Entry[]) {
   const papers: string[] = [];
@@ -187,7 +189,9 @@ export function formatSupplement(entries: Entry[]) {
   for (const entry of entries) {
     const values = entry.values;
     if (entry.kind === 'publication') {
-      const info = [values.venue, values.status, values.contributor, values.publishedDate && ('发表 ' + values.publishedDate), values.period && ('研究时间 ' + values.period), values.doi && ('DOI ' + values.doi)].filter(Boolean).join(' ｜ ');
+      const info = [values.venue, values.status, values.contributor, values.publishedDate && ('发表 ' + values.publishedDate),
+        values.period && ('研究时间 ' + values.period), values.doi && ('DOI ' + values.doi),
+        values.impactFactor && ('影响因子 ' + values.impactFactor), values.paperLink].filter(Boolean).join(' ｜ ');
       papers.push([titleOf(entry), info, values.description].filter(Boolean).join('\n'));
     } else if (entry.kind === 'skill') {
       const group = values.category || '';

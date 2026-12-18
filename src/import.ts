@@ -216,8 +216,8 @@ function parseExtra(kind: ExtraKind, lines: string[]) {
         const score = language[2].slice(cert.index! + cert[0].length).match(/^[（(：:，,\s]*(\d{1,3}(?:\.\d+)?)(?:\s*分|[）)\s]|$)/);
         if (score) values.score = score[1];
       }
-      const proficiency = language[2].match(/^(?:熟练|精通|流利|良好|一般|母语)$/);
-      if (proficiency) values.proficiency = proficiency[0];
+      const levels = language[2].split(/[\s，,、；;｜|]+/).filter(part => /^(?:熟练|日常会话|精通|流利|良好|一般|母语)$/.test(part));
+      if (levels.length === 1) values.proficiency = levels[0];
       continue;
     }
     for (const part of line.split(/[|｜；;]/)) {

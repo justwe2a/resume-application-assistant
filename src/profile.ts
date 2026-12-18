@@ -13,6 +13,7 @@ export type ImportDraft = { personal: Values; entries: Incoming[]; legacy?: Lega
 export type ReviewChoice = { destination: string; accepted: string[] };
 
 type Field = { key: string; label: string; multiline?: boolean; hint?: string; choices?: string[]; group?: string };
+export const conversationLevels = ['熟练', '日常会话'] as const;
 export const fields: Record<Kind | 'personal', Field[]> = {
   personal: [
     { key: 'name', label: '姓名' }, { key: 'phone', label: '手机' }, { key: 'email', label: '邮箱' },
@@ -46,7 +47,7 @@ export const fields: Record<Kind | 'personal', Field[]> = {
     { key: 'schoolCountry', label: '院校所在国家/地区' }, { key: 'schoolProvince', label: '院校所在省份' },
     { key: 'schoolCity', label: '院校所在城市' }, { key: 'studyMode', label: '学习形式', hint: '全日制或非全日制' },
     { key: 'educationType', label: '学历类型（含招生方式）', hint: '按实际填写，如统招全日制或自考' },
-    { key: 'keyLab', label: '是否国家重点实验室', choices: ['是', '否'] }, { key: 'labName', label: '实验室名称' },
+    { key: 'keyLab', label: '是否国家重点实验室', choices: ['是', '否'] }, { key: 'labLevel', label: '实验室级别' }, { key: 'labName', label: '实验室名称' },
     { key: 'cadre', label: '是否学生干部', choices: ['是', '否'] }, { key: 'cadreRole', label: '学生干部职务' },
     { key: 'courses', label: '主修课程', multiline: true },
   ],
@@ -61,12 +62,14 @@ export const fields: Record<Kind | 'personal', Field[]> = {
     { key: 'startDate', label: '开始时间', hint: 'YYYY-MM' }, { key: 'endDate', label: '结束时间', hint: 'YYYY-MM 或 至今' },
     { key: 'stack', label: '技术栈' }, { key: 'link', label: '项目链接' },
     { key: 'description', label: '项目描述与成果', multiline: true },
+    { key: 'responsibilities', label: '项目职责', multiline: true },
   ],
   publication: [
     { key: 'title', label: '论文题目' }, { key: 'venue', label: '期刊或会议' },
     { key: 'status', label: '发表状态' }, { key: 'contributor', label: '作者身份' },
     { key: 'publishedDate', label: '发表日期', hint: '仅填写已知的实际发表日期' },
     { key: 'period', label: '研究起止时间' }, { key: 'doi', label: 'DOI' },
+    { key: 'paperLink', label: '论文链接' }, { key: 'impactFactor', label: '影响因子' },
     { key: 'description', label: '研究内容与贡献', multiline: true },
   ],
   skill: [

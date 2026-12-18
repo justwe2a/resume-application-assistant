@@ -32,14 +32,15 @@ export function periodParts(input: Element) {
 
 export function readSurface({node,kind}: Surface) {
   if (kind==='period') {
-    const value = token(node);
+    const value = node.matches('input') ? (node as HTMLInputElement).value : token(node);
     return /^YYYY\s*[-./年]\s*MM月?$/i.test(value) ? '' : value.replace(/\s/g,'');
   }
-  const chosen = node.querySelector('[aria-selected=true]:not([role=option]),[class*="selected-value"],[class*="selection-item"]');
+  const chosen = node.querySelector('[aria-selected=true]:not([role=option]),[class*="selected-value"],[class*="selection-item"],[class$="select-selection-selected"]');
+  const display=(node.innerText || '').replace(/[\uE000-\uF8FF\u200B]/g,'').trim();
   const text = node.getAttribute('aria-valuetext') || (chosen && token(chosen)) ||
-    [...node.querySelectorAll('input')].find(el=>el.type!=='hidden' && el.value && visible(el))?.value ||
-    node.innerText?.trim() || '';
-  return /^(?:请选择|请搜索|请选择或输入|select(?: an option)?|please select|搜索)[^，。]*$/i.test(text) ? '' : text;
+    (node.matches('[role=button]') && display && !/^请选择/.test(display) ? display : '') ||
+    [...node.querySelectorAll('input')].find(el=>el.type!=='hidden' && el.value && visible(el))?.value || display;
+  return /^(?:请输入[. …]*$|(?:请选择|请搜索|请选择或输入|select(?: an option)?|please select|搜索)[^，。]*$)/i.test(text) ? '' : text;
 }
 
 function safe(node:HTMLElement) {
@@ -65,7 +66,9 @@ function dismiss(node: HTMLElement) {
   doc.body.dispatchEvent(new view.MouseEvent('mousedown',{bubbles:true,view}));
   doc.body.dispatchEvent(new view.MouseEvent('mouseup',{bubbles:true,view}));
 }
-const optionSelector = '[role=option],[role=listbox] li,[role=listbox] [data-value],.select-option,.dropdown-item,[class*="select-option"]';
+const optionSelector = '[role=option],[role=listbox] li,[role=listbox] [data-value],.select-option,.dropdown-item,[class*="select-option"],[class*="dropdown-menu"] li,[class*="select-menu"] li';
+// Dropdowns may expose a list of tabs. Exclude actual navigation tabs.
+const listChoice = ':is(ul,ol,[role=list],[role=listbox]) [role=tab],[role=list] [role=listitem]';
 type Wait = <T>(node: Node, read:()=>T|undefined)=>Promise<T|undefined>;
 
 const locationMenu = '[role=tree],[role=listbox],.ant-cascader-menus,.el-cascader-panel,[class*="cascader-menus"]';
@@ -190,54 +193,122 @@ async function choosePlace(surface:Surface, value:string, wait:Wait, paint:()=>P
   return committed() || close('城市尚未选中，请在网页核对');
 }
 
-export async function choose(surface:Surface,action:FillAction & {selectedRank?:string},wait:Wait,paint:()=>Promise<void>) {
+// When a browser side panel owns focus, focus() can change activeElement
+// without firing either focus event. Only supply the events that are missing.
+export function focusEditor(input:HTMLElement) {
+  const doc=input.ownerDocument, view=doc.defaultView!;
+  let focused=false, entered=false;
+  const focus=()=>{focused=true};
+  const enter=()=>{entered=true};
+  input.addEventListener('focus',focus);
+  input.addEventListener('focusin',enter);
+  input.focus({preventScroll:true});
+  input.removeEventListener('focus',focus);
+  input.removeEventListener('focusin',enter);
+  if (doc.hasFocus() || doc.visibilityState==='hidden' || doc.activeElement!==input) return;
+  if (!focused) input.dispatchEvent(new view.FocusEvent('focus',{view,composed:true}));
+  if (!entered && doc.activeElement===input) input.dispatchEvent(new view.FocusEvent('focusin',{view,composed:true,bubbles:true}));
+}
+
+export function blurEditor(input:HTMLElement) {
+  const doc=input.ownerDocument, view=doc.defaultView!;
+  if (doc.activeElement!==input) return;
+  let blurred=false, left=false;
+  const blur=()=>{blurred=true};
+  const leave=()=>{left=true};
+  input.addEventListener('blur',blur);
+  input.addEventListener('focusout',leave);
+  input.blur();
+  input.removeEventListener('blur',blur);
+  input.removeEventListener('focusout',leave);
+  if (doc.hasFocus() || doc.visibilityState==='hidden' || doc.activeElement===input) return;
+  if (!blurred) input.dispatchEvent(new view.FocusEvent('blur',{view,composed:true}));
+  if (!left && input.isConnected) input.dispatchEvent(new view.FocusEvent('focusout',{view,composed:true,bubbles:true}));
+}
+
+export type MenuCheck={matched:boolean;detail:string};
+export function choose(surface:Surface,action:FillAction,wait:Wait,paint:()=>Promise<void>,inspect:true):Promise<MenuCheck|false>;
+export function choose(surface:Surface,action:FillAction & {selectedRank?:string},wait:Wait,paint:()=>Promise<void>):Promise<boolean|string>;
+export async function choose(surface:Surface,action:FillAction & {selectedRank?:string},wait:Wait,paint:()=>Promise<void>,inspect=false) {
   const {node}=surface;
   const doc=node.ownerDocument;
-  if (locationKey(action.key) && !readSurface(surface)) return choosePlace(surface,action.value,wait,paint);
+  if (locationKey(action.key) && !readSurface(surface)) return inspect ? false : choosePlace(surface,action.value,wait,paint);
   const root=node.getRootNode() as Document|ShadowRoot;
   const roots=root===doc?[doc]:[root,doc];
-  const options = () => roots.flatMap(scope=>[...scope.querySelectorAll<HTMLElement>(optionSelector)])
-    .filter(el=>visible(el) && safe(el) && !el.parentElement?.closest(optionSelector) && !!token(el));
+  const composite=node.matches('[role=button]');
+  const selector=composite ? optionSelector+','+listChoice : optionSelector;
+  const options = () => roots.flatMap(scope=>[...scope.querySelectorAll<HTMLElement>(selector)])
+    .filter(el=>visible(el) && safe(el) && !el.closest('nav,[role=navigation],[role=tablist]') &&
+      !el.parentElement?.closest(selector) && !!token(el));
   const before=new Set(options());
   const candidates = () => {
     const owner = node.getAttribute('aria-controls') || node.getAttribute('aria-owns') || node.querySelector('[aria-controls]')?.getAttribute('aria-controls');
     const linked = owner && (root.getElementById(owner) || doc.getElementById(owner));
     const list = options().filter(el=>linked ? linked.contains(el) : !before.has(el));
-    const groups=new Set(list.map(el=>el.closest('[role=listbox],ul,.dropdown-menu') || el.parentElement));
+    const groups=new Set(list.map(el=>el.closest('[role=listbox],[role=list],ul,ol,.dropdown-menu') || el.parentElement));
     return groups.size===1 ? list : [];
   };
   if (!safe(node) || node.matches('[aria-readonly=true]')) return false;
-  if (!candidates().length) press(node);
+  const query=node.querySelector<HTMLInputElement>('input:not([type=hidden]):not([readonly]):not(:disabled)');
+  const popup='[role=listbox],[class*="select-popup"],[class*="select-dropdown"]';
+  const popups=()=>roots.flatMap(scope=>[...scope.querySelectorAll(popup)]).filter(visible);
+  if (!candidates().length) {
+    if (composite && query && visible(query) && !query.value) {
+      const previous=new Set(popups());
+      focusEditor(query);
+      await paint();
+      // A click would close a menu already opened by focus, including one
+      // that is still waiting for the server to return search results.
+      if (!candidates().length && !node.matches('[aria-expanded=true]') &&
+          !query.matches('[aria-expanded=true]') && !popups().some(el=>!previous.has(el))) press(query);
+    } else press(node);
+  }
   await paint();
   let list=candidates();
-  const query=node.querySelector<HTMLInputElement>('input:not([type=hidden]):not([readonly]):not(:disabled)');
-  const match = () => matchingOption(list.map((el,i)=>({value:'@row:'+i,label:token(el)})),action.value,action.key);
-  if (!match() && query && visible(query) && !query.value && /^(?:school|major|targetCity|hometown|nationality|language|secondCity)$/.test(action.key || '')) {
-    const view=doc.defaultView!;
-    Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype,'value')!.set!.call(query,action.value);
-    query.dispatchEvent(new view.InputEvent('input',{bubbles:true,composed:true,inputType:'insertText',data:action.value}));
+  const match = () => matchingOption(list.map((el,i)=>({value:'@row:'+i,label:itemLabel(el).replace(/[\uE000-\uF8FF]/g,'').trim()})),action.value,action.key);
+  const searchable=query && visible(query) && !query.value && /^(?:school|major|department|targetCity|hometown|nationality|language|secondCity|venue)$/.test(action.key || '');
+  let searched=false;
+  if (!inspect && !match() && query && searchable) {
+    searched=true;
+    searchCity(query,action.value);
     await wait(doc,()=>{list=candidates();return match()});
   } else if (!list.length) {
     list=await wait(doc,()=>{const rows=candidates();return rows.length?rows:undefined}) || [];
   }
   const selected=match();
-  if (!selected) {
-    if (query && query.value===action.value) {
-      const view=doc.defaultView!;
-      Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype,'value')!.set!.call(query,'');
-      query.dispatchEvent(new view.InputEvent('input',{bubbles:true,composed:true,inputType:'deleteContentBackward'}));
-    }
+  const reason=!list.length ? '未读到该下拉框的选项，请在网页展开核对'
+    : action.key==='studyMode' && list.some(el=>token(el)==='统招'+action.value) ? '网页还要求招生方式，请核实后补录完整学历类型'
+    : action.key==='languageProficiency' && list.some(el=>/商务会话|日常会话|商务沟通/.test(token(el))) ?
+      '网页按会话能力分级，请根据实际水平选择'
+    : inspect && searchable ? '当前 '+list.length+' 个选项中未唯一匹配，填写时将搜索档案原文'
+    : '在 '+list.length+' 个选项中没有唯一匹配项，请核对网页选项';
+  if (inspect) {
     dismiss(node);
-    if (action.key==='studyMode' && list.some(el=>token(el)==='统招'+action.value))
-      return '网页还要求招生方式，请核实后补录完整学历类型';
-    return list.length ? '下拉框没有唯一匹配项，请核对网页选项' : '未找到与该字段关联的选项，请在网页核对';
+    await paint();
+    return {matched:!!selected,detail:selected ? '唯一匹配「'+selected.label+'」，共 '+list.length+' 个选项' : reason};
+  }
+  const clearSearch=()=>{
+    if (searched && query?.isConnected && query.value===action.value) searchCity(query,'');
+  };
+  if (!selected) {
+    clearSearch();
+    dismiss(node);
+    return reason;
   }
   const target=list[Number(selected.value.slice(5))];
-  if (!target || !safe(target) || !node.isConnected) return false;
+  if (!target || !safe(target) || !node.isConnected || !candidates().includes(target)) {
+    clearSearch();
+    dismiss(node);
+    return false;
+  }
   if (action.key==='rank') action.selectedRank=selected.label;
   press(target);
   await paint();
-  if (node.getAttribute('aria-expanded')==='true') { dismiss(node); await paint(); }
+  if (node.getAttribute('aria-expanded')==='true' || query===doc.activeElement) { dismiss(node); await paint(); }
+  if (target.isConnected && visible(target) && composite) {
+    await wait(doc,()=>!target.isConnected || !visible(target) || undefined);
+    if (target.isConnected && visible(target)) { clearSearch();dismiss(node);return '已点击匹配项，但网页未关闭候选列表，请核对'; }
+  }
   return node.getAttribute('aria-expanded')!=='true' && !(query && query.value && query===doc.activeElement);
 }
 
@@ -313,10 +384,64 @@ export async function selectYear(node:HTMLInputElement|HTMLSelectElement|HTMLTex
   return '已匹配 '+value+' 年，但网页未确认选择，请在年份面板核对';
 }
 
+// A read-only month input may open a year header and a grid of 12 buttons.
+// Only act inside a newly opened, complete grid. Never click a form submitter.
+async function pickMonth(node:HTMLElement, year:number, month:number, wait:Wait, paint:()=>Promise<void>) {
+  const doc=node.ownerDocument;
+  const root=node.getRootNode() as Document|ShadowRoot;
+  const buttons=()=>[...new Set([root,doc])].flatMap(r=>[...r.querySelectorAll<HTMLElement>('button,[role=button]')])
+    .filter(el=>/^(?:\d{4}年|\d{1,2}月)$/.test(token(el)) && visible(el));
+  const old=new Set(buttons());
+  const grid=()=>{
+    const fresh=buttons().filter(el=>!old.has(el));
+    const heads=fresh.filter(el=>token(el).endsWith('年'));
+    if (heads.length!==1) return;
+    const head=heads[0];
+    for (let box=head.parentElement;box && !box.matches('body,html,form') && !box.contains(node);box=box.parentElement) {
+      const cells=fresh.filter(el=>box!.contains(el) && token(el).endsWith('月'));
+      if (cells.length===12 && cells.every((el,i)=>parseInt(token(el))===i+1))
+        return {head,cells,shown:parseInt(token(head))};
+    }
+  };
+  const usable=(el:HTMLElement)=>visible(el) && !el.closest('a,[disabled],[aria-disabled=true],[inert],[hidden],[formaction],.disabled,.is-disabled,[class*="-disabled"]') &&
+    !(el.closest('button')?.form && el.closest('button')?.type!=='button');
+  node.focus({preventScroll:true});
+  press(node);
+  await paint();
+  try {
+    let panel=await wait(doc,grid);
+    if (!panel) return '未识别到唯一的月份面板，请手动选择日期';
+    const direction=Math.sign(year-panel.shown);
+    const distance=Math.abs(year-panel.shown);
+    for (let i=0;i<distance;i++) {
+      const head=panel.head;
+      const shown:number=panel.shown;
+      let controls:HTMLElement[]=[];
+      for (let bar=head.parentElement;bar && !bar.contains(panel.cells[0]);bar=bar.parentElement) {
+        controls=[...bar.querySelectorAll<HTMLElement>('button,[role=button]')].filter(visible);
+        if (controls.length>=3) break;
+      }
+      const arrow=controls[direction>0 ? 2 : 0];
+      if (controls.length!==3 || controls[1]!==head || !usable(arrow) ||
+          !/^(?:[\uE000-\uF8FF‹›«»<>←→\s]*|上一年|下一年|上年|下年)$/.test(token(arrow)) || !node.isConnected || (node as HTMLInputElement).value) return false;
+      arrow.click();
+      await paint();
+      panel=await wait(doc,()=>{const next=grid();return next?.shown===shown+direction ? next : undefined});
+      if (!panel) return '未能确认日期面板已切换到目标年份';
+    }
+    const cell=panel.cells[month-1];
+    if (!node.isConnected || (node as HTMLInputElement).value || panel.shown!==year || !usable(cell)) return false;
+    cell.click();
+    await paint();
+    return true;
+  } finally { dismiss(node); }
+}
+
 export async function setPeriod(surface:Surface,value:string,wait:Wait,paint:()=>Promise<void>) {
   const {node}=surface;
   const date=yearMonthDay(value);
   if (!date?.month || !safe(node) || readSurface(surface)) return false;
+  if (node.matches('input[readonly]')) return pickMonth(node,date.year,date.month,wait,paint);
   const doc=node.ownerDocument;
   const root=node.getRootNode() as Document|ShadowRoot;
   const columns=()=>root===doc?dateColumns(doc):[...dateColumns(root),...dateColumns(doc)];

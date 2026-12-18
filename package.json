@@ -1,13 +1,13 @@
 {
   "name": "resume-application-assistant",
-  "version": "0.1.17",
+  "version": "0.1.22",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "check": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
-    "test:browser": "node tests/browser.mjs",
+    "test:browser": "node tests/browser.mjs && node tests/structured.mjs && node tests/cards.mjs",
     "deepseek": "node scripts/deepseek.mjs"
   },
   "dependencies": {

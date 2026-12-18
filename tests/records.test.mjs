@@ -62,6 +62,29 @@ test('conflicts respect record identity, field limits, date precision, and masks
   assert.ok(names.items.every(item => !item.comparison));
 });
 
+test('language levels prefer literal options and only pair 熟练 with 日常会话 for language records', () => {
+  const key='languageProficiency';
+  const imported=localImport('语言情况\n英语：日常会话\n日语 熟练').entries.filter(e=>e.kind==='language');
+  assert.deepEqual(imported.map(e=>e.values.proficiency),['日常会话','熟练']);
+  for (const [saved,other] of [['熟练','日常会话'],['日常会话','熟练']]) {
+    assert.equal(matchingOption(options(other,saved),saved,key).label,saved);
+    assert.equal(matchingOption(options(other,other),saved,key),undefined);
+    assert.equal(matchingOption(options(other),saved,'proficiency'),undefined);
+    assert.equal(matchingOption(options('母语／双语','无障碍商务沟通','商务会话','入门'),saved,key),undefined);
+    assert.equal(matchingOption([{value:saved,label:'商务会话'}],saved,key),undefined);
+    const profile={personal:{},entries:[{id:'en',kind:'language',values:{language:'英语',proficiency:saved}}]};
+    const language=field('lang','语言类型',{kind:'language',current:'英语'});
+    const level=field('p','语言水平',{kind:'language',type:'select-one',options:options('商务会话',other)});
+    const plan=makeFillPlan(scan([language,level]),profile);
+    assert.deepEqual(plan.actions,[{id:'p',value:'@row:1'}]);
+    const after=makeFillPlan(scan([language,{...level,current:'@row:1'}]),profile);
+    assert.equal(after.items.find(i=>i.id==='p').status,'existing');
+    assert.deepEqual(after.actions,[]);
+  }
+  assert.equal(matchingOption(options('日常会话'),'CET-6',key),undefined);
+  assert.equal(matchingOption(options('日常会话'),'JLPT N1',key),undefined);
+});
+
 test('English six is a distinct exam and equivalent labels match both imports and webpage rows', () => {
   const english = {id:'l',kind:'language',values:{language:'英语',certificate:'CET-6',score:'550'}};
   for (const label of ['CET 6','CET6','CET-6','英语六级','大学英语六级','大学英语六级考试','大学英语六级（CET-6）']) {
@@ -75,6 +98,8 @@ test('English six is a distinct exam and equivalent labels match both imports an
   assert.equal(matchingOption(options('英语专业四级'), 'CET-4','certificate'), undefined);
   assert.equal(matchingOption(options('英语六级'), 'CET-6','name'), undefined);
   const language = (id,label,current) => field(id,label,{current,kind:'language',context:'语言情况'});
+  const exam = makeFillPlan(scan([language('l','语言类型','英语'),language('c','语言考试','')]),{personal:{},entries:[english]});
+  assert.equal(exam.actions.find(a=>a.id==='c')?.value,'CET-6');
   const result = makeFillPlan(scan([language('l','语言','英语'),language('c','证书','英语六级'),language('s','成绩','')]),{personal:{},entries:[english]});
   assert.deepEqual(result.actions,[{ id:'s',value:'550' }]);
   assert.equal(result.items[1].status,'existing');

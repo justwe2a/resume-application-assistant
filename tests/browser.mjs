@@ -466,6 +466,15 @@ try {
   await editor.getByText('记录已保存。').waitFor();
   await editor.getByRole('navigation').getByRole('button', { name: '语言、奖项与更多' }).click();
   await editor.getByRole('heading', { name: '英语', exact: true }).waitFor();
+  await editor.getByRole('article').filter({has:editor.getByRole('heading',{name:'英语',exact:true})}).getByRole('button',{name:'编辑',exact:true}).click();
+  const languageDialog=editor.getByRole('dialog');
+  const proficiencyInput=languageDialog.getByLabel('熟练程度',{exact:true});
+  assert.equal(await proficiencyInput.inputValue(),'良好');
+  for(const level of ['日常会话','熟练']){
+    await languageDialog.getByRole('button',{name:level,exact:true}).click();
+    assert.equal(await proficiencyInput.inputValue(),level);
+  }
+  await languageDialog.getByRole('button',{name:'取消',exact:true}).click();
   if (shots) await editor.screenshot({ path: join(shots, '语言与奖项.png') });
   await editor.getByRole('button', { name: /奖学金 1/ }).click();
   await editor.getByRole('heading', { name: '学业奖学金' }).waitFor();
@@ -1188,6 +1197,28 @@ try {
   assert.deepEqual(await rows('form input,form textarea'),expectedValues);
   assert.deepEqual(await getCounts(),['0','0','7']);
   console.log('Repeat fill made no further additions or year selections.');
+  // A newly added, unrecognised record cannot consume a personal field or
+  // cancel matching in a different section. No retry in the same invocation.
+  const independent='https://jobs.example.invalid/application/independent';
+  await website.route(independent,route=>route.fulfill({contentType:'text/html; charset=utf-8',
+    body:'<title>独立区块网申测试</title><form><label>姓名<input value="保留姓名"></label>'+
+      '<div><div>项目经历</div><div><span>项目名称</span><input value="作品甲"><span>项目描述</span><textarea></textarea></div></div>'+
+      '<div><div>奖学金</div><div><span id="addUnsafeRow">添加奖学金</span></div></div><button>保存</button></form>'}));
+  await website.goto(independent);
+  await website.bringToFront();
+  await panel.getByText('独立区块网申测试',{exact:true}).waitFor({timeout:5000});
+  await website.evaluate(()=>{
+    window.added=0;
+    document.getElementById('addUnsafeRow').onclick=e=>{
+      window.added++;
+      e.target.parentElement.insertAdjacentHTML('beforebegin','<div><label>其他资料<input></label></div>');
+    };
+  });
+  await runPanel('填写本页','填写结果');
+  assert.equal(await website.evaluate(()=>window.added),1);
+  assert.deepEqual(await rows('form input,form textarea'),['保留姓名','作品甲','内容甲','']);
+  await panel.getByText(/未能确认新增的奖学金栏/).waitFor({timeout:3000});
+  console.log('Unrecognised addition stayed isolated and original values survived.');
   ready = true;
 } catch (error) {
   console.error(error);

@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { cleanValues, extraKinds, fields, isExtra, isKind, isSupplement, kindLabels, legacyKeys, removeEntry, supplementLabels, titleOf, type Archive, type Entry, type ImportDraft, type Kind, type Profile, type Values } from './profile.ts';
+import { cleanValues, conversationLevels, extraKinds, fields, isExtra, isKind, isSupplement, kindLabels, legacyKeys, removeEntry, supplementLabels, titleOf, type Archive, type Entry, type ImportDraft, type Kind, type Profile, type Values } from './profile.ts';
 import { send } from './messages.ts';
 import { aiStorageKey, checkProvider, deepseekModels, initialPreferences, providers, readPreferences, validModel, type Preferences, type Provider } from './ai.ts';
 import { ImportDialog } from './import-review.tsx';
@@ -21,7 +21,7 @@ const nav: { tab: Tab; label: string; icon: string }[] = [
 function EditableFields({ kind, values, onChange, supplementary = false, group }: { kind: Kind | 'personal'; values: Values; onChange: (values: Values) => void; supplementary?: boolean; group?: string }) {
   const prefix = useId();
   const visible = kind === 'personal' ? fields[kind].filter(field => field.group === group && field.key !== 'research' && field.key !== 'skills' && (field.key === 'resumeNotes') === supplementary) : fields[kind];
-  return <div className="field-grid">{visible.map(field => {
+  return <div className={kind === 'language' ? 'field-grid language-fields' : 'field-grid'}>{visible.map(field => {
     const id = `${prefix}-${field.key}`;
     const shared = { id, 'data-key': field.key, value: values[field.key] || '', placeholder: field.hint, onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => onChange({ ...values, [field.key]: event.target.value }) };
     return <div className={`stacked ${field.multiline ? 'wide' : ''}`} key={field.key}><label htmlFor={id}>{field.label}</label>{field.choices
@@ -29,6 +29,10 @@ function EditableFields({ kind, values, onChange, supplementary = false, group }
       : field.multiline
       ? <textarea rows={5} {...shared}/>
       : <input {...shared} type={field.key === 'idNumber' ? 'password' : 'text'} autoComplete="off" required={kind !== 'personal' && fields[kind][0].key === field.key}/>}
+      {kind === 'language' && field.key === 'proficiency' && <div className="record-tabs" role="group" aria-label="常用语言水平">
+        {conversationLevels.map(level => <button type="button" key={level} aria-pressed={shared.value === level}
+          onClick={() => onChange({ ...values, proficiency: level })}>{level}</button>)}
+      </div>}
     </div>;
   })}</div>;
 }

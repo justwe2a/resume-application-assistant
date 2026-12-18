@@ -1,4 +1,4 @@
-import { asObject, cleanProfile, emptyArchive, entryTitleKeys, kindLabels, titleOf, type Archive } from './profile.ts';
+import { asObject, cleanProfile, emptyArchive, entryTitleKeys, kindLabels, titleOf, type Archive, type Kind } from './profile.ts';
 import { makeFillPlan, matchingOption, profileFieldKey, type Scan } from './fill.ts';
 import type { AddTarget, FillReport, FieldRequest, Request, WriteResults } from './messages.ts';
 import { repairProjectSections } from './repair.ts';
@@ -52,7 +52,8 @@ function saveArchive(message: ArchiveMutation): Promise<Archive> {
   return save;
 }
 
-async function fill(tabId: number, selection?: SupplementSelection, preview = false, firstDay = false, addOnly?: AddTarget, existingRowsOnly=false): Promise<FillReport> {
+async function fill(tabId: number, selection?: SupplementSelection, mode:boolean|'menus' = false, firstDay = false, addOnly?: AddTarget, existingRowsOnly=false): Promise<FillReport> {
+  const preview=!!mode;
   if (fillingTabs.has(tabId)) throw new Error('这张表单正在填写。');
   fillingTabs.add(tabId);
   const time = performance.now();
@@ -72,8 +73,32 @@ async function fill(tabId: number, selection?: SupplementSelection, preview = fa
     let scan = await scanForm();
     if (!scan?.scanId) throw new Error('表单已变化，请重新填写本页。');
     if (scan.origin && tab.url && new URL(tab.url).origin !== scan.origin) throw new Error('网页地址已变化，请重新检查。');
-    const buildPlan = (page: Scan) => makeFillPlan(page, archive.profile, new Date(), selection, firstDay);
+    const skipped = new Set<Kind>();
+    const unverified = new Set<string>();
+    const buildPlan = (page: Scan) => {
+      const fields = skipped.size ? page.fields.map(f=>unverified.has(f.id) || f.kind && skipped.has(f.kind) ? {...f,blocked:true} : f) : page.fields;
+      const result=makeFillPlan({...page,fields}, archive.profile, new Date(), selection, firstDay);
+      if (skipped.size) result.additions=result.additions.filter(a=>!skipped.has(a.kind));
+      return result;
+    };
     let plan = buildPlan(scan);
+    if (mode==='menus') {
+      const targets=new Map(scan.fields.filter(f=>f.widget==='choice' && !f.blocked &&
+        (!f.kind || ['education','language'].includes(f.kind)) &&
+        ['idType','department','studyMode','labLevel','language','proficiency'].includes(profileFieldKey(f.kind || 'personal',f.label) || ''))
+        .map(f=>[f.id,f]));
+      const actions=plan.actions.filter(a=>targets.has(a.id) && !targets.get(a.id)?.current);
+      const checks=await chrome.tabs.sendMessage<unknown,Record<string,import('./interactive.ts').MenuCheck>>(tabId,
+        {type:'inspectMenus',scanId:scan.scanId,actions},{documentId});
+      const items=plan.items.filter(item=>targets.has(item.id)).map(item=>{
+        if (!actions.some(a=>a.id===item.id)) return item;
+        const check=checks?.[item.id];
+        return {...item,detail:check?.detail || '控件已变化，未检查',status:check?.matched?'ready' as const:'pending' as const};
+      });
+      return {preview:true,items,documentId,scanId:scan.scanId,archiveRevision:archive.revision,tabId,skippedFrames:scan.skippedFrames,
+        elapsed:Math.round(performance.now()-time),remainingSupplements:[],remainingAwards:[],additions:[],
+        notice:items.length?'已核对证件类型、教育和语言下拉框。仅展开空白项，未搜索或填写。':'未发现可检查的组合下拉框。'};
+    }
     const origin = scan.origin;
     const added: string[] = [];
     let targetIds: Set<string> | undefined;
@@ -99,6 +124,7 @@ async function fill(tabId: number, selection?: SupplementSelection, preview = fa
         const fresh = await chrome.tabs.sendMessage<unknown,Scan>(tabId,
           {type:'append',kind,buttonId,fields,scanId:scan.scanId},{documentId});
         if (!fresh?.scanId || fresh.origin !== origin) throw new Error(kindLabels[kind] + '的添加入口或页面已变化，请重新检查。');
+        const before = scan;
         scan = fresh;
         plan = buildPlan(scan);
         const rows = plan.rowSets.get(kind)!;
@@ -107,12 +133,23 @@ async function fill(tabId: number, selection?: SupplementSelection, preview = fa
           const current = rows.find(r => r.entryId === old.entryId);
           return current && old.fields.every(f => !f.current || current.fields.some(g => g.label === f.label && g.current === f.current));
         });
-        if (rows.length !== previous.length + 1 || !preserved || !row || row.fields.some(f => f.current.trim()))
+        const ids = new Set(row?.fields.map(f => f.id));
+        const identified = rows.length===previous.length+1 && row && !row.fields.some(f=>f.current.trim()) &&
+          plan.actions.some(a=>ids.has(a.id) && plan.items.some(item=>item.id===a.id &&
+            item.edit?.entryId===next.entryId && item.edit?.key===entryTitleKeys[kind]));
+        const originals = new Map(before.fields.map(f=>[f.id,f]));
+        const currentFields = new Map(scan.fields.map(f=>[f.id,f]));
+        const changed = before.fields.some(f=>f.kind!==kind && f.current && currentFields.get(f.id)?.current!==f.current);
+        if (!preserved || changed || !identified && (addOnly || previous.length))
           throw new Error('已点击添加' + kindLabels[kind] + '，未确认唯一新增空行或原记录有变化，已停止。请检查网页。');
-        const ids = new Set(row.fields.map(f => f.id));
-        if (!plan.actions.some(a => ids.has(a.id) && plan.items.some(item => item.id === a.id &&
-            item.edit?.entryId === next.entryId && item.edit?.key === entryTitleKeys[kind])))
-          throw new Error('已新增一行，但无法安全填写' + kindLabels[kind] + '名称。请在网页核对。');
+        if (!identified) {
+          // One unsupported empty section must not cancel unrelated matches.
+          // Quarantine all new fields, including any without a known kind.
+          for (const f of scan.fields) if (!originals.has(f.id)) unverified.add(f.id);
+          skipped.add(kind);
+          plan = buildPlan(scan);
+          break;
+        }
         if (addOnly) targetIds = ids;
         added.push(next.title);
       }
@@ -171,7 +208,7 @@ async function fill(tabId: number, selection?: SupplementSelection, preview = fa
           { type: 'recheck', scanId: scan.scanId, id: numberId }, { documentId }).catch(() => undefined);
         if (fresh?.scanId && fresh.origin === scan.origin && (await chrome.tabs.get(tabId)).active &&
             (await readArchive()).revision === archive.revision) {
-          const next = makeFillPlan(fresh, archive.profile, new Date(), selection, firstDay);
+          const next = buildPlan(fresh);
           const action = next.actions.find(candidate => candidate.id === numberId);
           const type = fresh.fields.find(field => field.id === typeId);
           const number = fresh.fields.find(field => field.id === numberId);
@@ -198,7 +235,8 @@ async function fill(tabId: number, selection?: SupplementSelection, preview = fa
     });
     const covered = new Set(items.flatMap(item => item.status === 'pending' ? [] : plan.coverage.get(item.id) || []));
     const remainingSupplements = plan.supplements.filter(entry => !covered.has(entry.id)).map(titleOf);
-    const notice = targetIds ? '已添加「' + added[0] + '」，已回读 ' +
+    const notice = skipped.size ? '未能确认新增的' + [...skipped].map(k=>kindLabels[k]).join('、') + '栏，请手动核对。其他已匹配项继续填写。'
+      : targetIds ? '已添加「' + added[0] + '」，已回读 ' +
       items.filter(row => targetIds.has(row.id) && row.status === 'filled').length + ' / ' + targetIds.size + ' 项。'
       : added.length ? '已添加 ' + added.length + ' 条记录，请核对填写结果。' : undefined;
     return { preview, items, documentId, scanId: scan.scanId, archiveRevision: archive.revision, tabId, skippedFrames: scan.skippedFrames, elapsed: Math.round(performance.now() - time), remainingSupplements, remainingAwards: plan.remainingAwards, additions:plan.additions, notice };

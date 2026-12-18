@@ -57,6 +57,7 @@ h3 { font-size: 18px; }
 .surface-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 22px; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 19px 20px; text-align: left; }
 .field-grid .wide { grid-column: 1 / -1; }
+.field-grid.language-fields { align-items: start; }
 .stacked { display: grid; gap: 7px; color: #263f4e; font-size: 14px; font-weight: 650; }
 input:not([type=checkbox]), textarea, select { background: #fff; border: 1px solid #cbd7de; min-height: 42px; border-radius: 7px; color: var(--ink); padding: 9px 11px; min-width: 0; width: 100%; }
 input::placeholder, textarea::placeholder { color: #607685; font-weight: 400; }
@@ -143,6 +144,12 @@ code { font-size: .92em; background: #eaf0f2; color: #1d5562; border-radius: 4px
 .record-tabs button[aria-pressed=true] { color: white; background: #15354a; border-color: #15354a; }
 .record-tabs small { margin-left: 4px; opacity: .85; }
 .result-item { display: flex; align-items: stretch; background: white; border-radius: 7px; }
+.unmatched-project { background: white; border: 1px solid var(--line); border-radius: 7px; min-width: 0; }
+.unmatched-project summary { padding: 10px 12px; font-size: 13px; cursor: pointer; overflow-wrap: anywhere; }
+.unmatched-project summary strong, .unmatched-project summary span { display: block; margin-top: 4px; }
+.unmatched-project summary span { color: var(--muted); font-size: 12px; }
+.unmatched-project .result-row { border-width: 1px 0 0; border-radius: 0; }
+.unmatched-project .text-button { margin: 6px 12px; font-size: 12px; }
 .result-item .result-row { min-width: 0; overflow-wrap: anywhere; flex: 1; }
 .result-item .edit-field { padding: 5px 9px; font-size: 12px; white-space: nowrap; }
 .result-item .edit-field:hover { background: #e6f2ed; }
