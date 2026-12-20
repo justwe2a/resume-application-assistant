@@ -248,6 +248,111 @@ try {
   assert.equal(manual.items.find(i=>i.label==='性别')?.comparison?.web,'保密');
   assert.equal(makeFillPlan(await genderScan('','女'),genderProfile).actions.length,0);
   assert.equal(makeFillPlan(await genderScan('','',['男','女','女']),genderProfile).actions.length,0);
+  // Some builders wrap individual fields in separate forms. The only
+  // cross-form evidence allowed here is one explicit personal section.
+  const profileForms={personal:{name:'测试姓名',phone:'13800000000',email:'test@example.invalid'},entries:[
+    {id:'edu',kind:'education',values:{school:'样例大学',startDate:'2022-09',endDate:'2026-06'}}]};
+  const formOf=label=>'<form><label>'+label+'<input></label></form>';
+  const contacts=['姓名','手机号码','电子邮箱'].map(formOf).join('');
+  const contactBlock=html=>'<section><h2>基本信息</h2>'+html+'</section>';
+  const rangeBlock=(first,last)=>'<section><h2>教育经历</h2><div class="ant-form-item">'+
+    '<label>在校时间</label><div class="ant-picker-range"><input placeholder="'+first+'"><input placeholder="'+last+'"></div></div>'+
+    '<label>学校名称<input></label></section>';
+  const tryScan=async markup=>{
+    await page.evaluate(body=>{document.body.innerHTML=body},markup);
+    const snapshot=await send({type:'scan'});
+    return {snapshot,...makeFillPlan(snapshot,profileForms)};
+  };
+  const segmented=await tryScan(contactBlock(contacts)+rangeBlock('开始日期','结束日期'));
+  const expectedContact=[...Object.values(profileForms.personal),'2022-09','2026-06','样例大学'];
+  assert.deepEqual(segmented.actions.map(a=>a.value),expectedContact);
+  assert.deepEqual(await page.locator('input').evaluateAll(list=>list.map(input=>input.value)),Array(6).fill(''));
+  const saved=await send({type:'apply',scanId:segmented.snapshot.scanId,actions:segmented.actions});
+  assert.ok(segmented.actions.every(a=>saved[a.id]===true));
+  assert.deepEqual(await page.locator('input').evaluateAll(list=>list.map(input=>input.value)),expectedContact);
+  assert.equal(makeFillPlan(await send({type:'scan'}),profileForms).actions.length,0);
+  assert.deepEqual((await tryScan(rangeBlock('结束日期','开始日期'))).actions.map(a=>a.value),['2026-06','2022-09','样例大学']);
+  assert.deepEqual((await tryScan(rangeBlock('请选择','请选择'))).actions.map(a=>a.value),['样例大学']);
+  for (const body of [contacts,contactBlock(formOf('姓名'))+contactBlock(formOf('电子邮箱')),
+    '<section><h2>紧急联系人</h2>'+contactBlock(contacts)+'</section>',
+    '<section><h2>注册</h2>'+contactBlock(contacts)+'</section>',contactBlock(formOf('姓名')+contacts),
+    contactBlock(formOf('姓名')+'<form><label>手机号码<input></label><input type="password"></form>')]) {
+    assert.deepEqual((await tryScan(body)).actions,[]);
+  }
+  console.log('Separate personal forms, date pair direction, repeat and protected sections passed.');
+  // A picker may look like a text input only after its first focus. The
+  // application reads the selected cell, not the text in the editing buffer.
+  const monthPicker=async (readonly,blocked=false,old='')=>{
+    const plan=await tryScan('<form><section><h2>教育信息</h2><label>学校名称<input value="样例大学"></label>'+
+      '<div class="ant-form-item"><label class="ant-form-item-required" for="graduation">毕业时间</label>'+
+      '<div class="ant-picker"><div class="ant-picker-input"><input id="graduation" placeholder="请选择日期" '+
+      (readonly?'readonly ':'')+'value="'+old+'"></div></div></div></section><button>提交</button></form>');
+    await page.evaluate(blocked=>{
+      const input=document.querySelector('#graduation');
+      const row=input.closest('.ant-form-item');
+      if (!input.value) row.classList.add('ant-form-item-has-error');
+      input.form.onsubmit=e=>{e.preventDefault();window.submitted=true};
+      input.onfocus=()=>input.readOnly=false;
+      input.onclick=()=>{
+        const panel=document.createElement('div');
+        panel.className='ant-picker-month-panel';
+        input.addEventListener('blur',()=>panel.remove(),{once:true});
+        let year=2024;
+        function render() {
+          panel.innerHTML='<div><button type="button">«</button><div><button type="button">'+year+'年</button></div>'+
+            '<button type="button">»</button></div><table><tbody></tbody></table>';
+          panel.querySelector('button:last-child:not(:only-child)').onclick=()=>{year++;render()};
+          const body=panel.querySelector('tbody');
+          for(let m=1;m<=12;m++) {
+            if (m%3===1) body.insertRow();
+            const cell=body.lastChild.insertCell();
+            cell.title=year+'-'+String(m).padStart(2,'0');
+            cell.innerHTML='<div class="ant-picker-cell-inner">'+m+'月</div>';
+            if(blocked && m===6) cell.className='ant-picker-cell-disabled';
+            cell.onclick=()=>{
+              input.dataset.committed=cell.title;
+              input.value=cell.title;
+              row.classList.remove('ant-form-item-has-error');
+              panel.remove();
+            };
+          }
+        }
+        render();
+        document.body.append(panel);
+      };
+      input.onblur=()=>input.value=input.dataset.committed || '';
+    },blocked);
+    return plan;
+  };
+  for(const readonly of [true,false]) {
+    const p=await monthPicker(readonly);
+    assert.deepEqual(p.actions.map(a=>a.value),['2026-06']);
+    if (!readonly) {
+      const inspection=await send({type:'inspectMenus',scanId:p.snapshot.scanId,actions:p.actions});
+      assert.equal(inspection[p.actions[0].id].matched,true);
+      assert.equal(await page.locator('#graduation').inputValue(),'');
+      assert.equal(await page.locator('#graduation').getAttribute('data-committed'),null);
+    }
+    const result=await send({type:'apply',scanId:p.snapshot.scanId,actions:p.actions});
+    assert.equal(result[p.actions[0].id],true);
+    assert.equal(await page.locator('#graduation').getAttribute('data-committed'),'2026-06');
+    assert.equal(makeFillPlan(await send({type:'scan'}),profileForms).actions.length,0);
+  }
+  const limited=await monthPicker(true,true);
+  const blockedCheck=await send({type:'inspectMenus',scanId:limited.snapshot.scanId,actions:limited.actions});
+  assert.equal(blockedCheck[limited.actions[0].id].matched,false);
+  assert.match(blockedCheck[limited.actions[0].id].detail,/未开放/);
+  const refused=await send({type:'apply',scanId:limited.snapshot.scanId,actions:limited.actions});
+  assert.notEqual(refused[limited.actions[0].id],true);
+  assert.equal(await page.locator('#graduation').inputValue(),'');
+  assert.equal((await monthPicker(false,false,'2027-07')).actions.length,0);
+  assert.equal(await page.locator('#graduation').inputValue(),'2027-07');
+  const reverted=await monthPicker(false);
+  await page.locator('#graduation').evaluate(input=>{input.onblur=()=>{input.value=''}});
+  const rejected=await send({type:'apply',scanId:reverted.snapshot.scanId,actions:reverted.actions});
+  assert.notEqual(rejected[reverted.actions[0].id],true);
+  assert.equal(await page.locator('#graduation').inputValue(),'');
+  console.log('Graduation month grid, editable and initially readonly states, disabled month and original value passed.');
   assert.equal(await page.evaluate(()=>!!window.submitted),false);
   console.log('Card matching, compound controls, independent menus, dates, additions and original values passed.');
 } finally {await browser.close()}

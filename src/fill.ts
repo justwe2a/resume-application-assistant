@@ -13,9 +13,10 @@ export type ScannedField = {
   id: string; label: string; name: string; autocomplete: string; type: string; context: string; kind?: Kind;
   groupId: string; formId: string; current: string; required: boolean; blocked: boolean; options?: Option[]; maxLength: number; widget?: WidgetKind; linked?: string[]; mask?: string;
   validation?: 'locked' | 'invalid';
+  contactSection?: string;
 };
 export type FillAction = { id: string; value: string; key?: string; path?: string[] };
-export type Scan = { host?: string; origin?: string; scanId: string; fields: ScannedField[]; pageHint: boolean; skippedFrames: number; adders?: Partial<Record<Kind,string>>; emptySections?:Kind[]; combinedAwards?:boolean };
+export type Scan = { host?: string; origin?: string; scanId: string; fields: ScannedField[]; pageHint: boolean; skippedFrames: number; hasEdit?:boolean; adders?: Partial<Record<Kind,string>>; emptySections?:Kind[]; combinedAwards?:boolean };
 
 function normalized(text: string) {
   return text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
@@ -474,6 +475,16 @@ export function makeFillPlan(scan: Scan, profile: Profile, today = new Date(), s
     (!isSupplement(entry.kind) || !selectedIds || selectedIds.has(entry.id)));
   const supplements = records.filter(entry => isSupplement(entry.kind));
   const coverage = new Map<string, string[]>();
+  // Some resume editors use a separate form per personal field. Only join
+  // isolated contacts inside a shared, explicitly titled personal section.
+  const contacts = new Map<string,MappedField[]>();
+  if (scan.pageHint) for (const pageFields of forms.values()) {
+    for (const field of pageFields) {
+      if (!field.contactSection || field.blocked || field.kind || !field.key) continue;
+      if (!contacts.has(field.contactSection)) contacts.set(field.contactSection,[]);
+      contacts.get(field.contactSection)!.push(field);
+    }
+  }
   const eligibleForms = [...forms.values()].filter(pageFields => {
     const hasCareer = pageFields.some(field => field.key && (field.kind || field.aggregate && field.aggregate !== 'generic'));
     const names = pageFields.some(field => !field.kind && field.key === 'name');
@@ -481,7 +492,11 @@ export function makeFillPlan(scan: Scan, profile: Profile, today = new Date(), s
     const resumeField = pageFields.some(field => field.key && !['name', 'phone', 'email'].includes(field.key));
     const siteMatch = pageFields.some(field => siteFields.some(entry => entry.values.label === field.label));
     const hasPlainQuestion = pageFields.every(field => !field.key) && pageFields.some(field => field.label && !field.blocked && ['text', 'textarea'].includes(field.type));
-    return hasCareer || (scan.pageHint && (names && contact || resumeField || siteMatch || hasPlainQuestion));
+    const section = pageFields.length===1 && pageFields[0].contactSection;
+    const peers = section && contacts.get(section);
+    const splitContacts=peers && peers.filter(f=>f.key==='name').length===1 &&
+      peers.some(f=>f.key==='phone' || f.key==='email') && peers.filter(f=>f.key===pageFields[0].key).length===1;
+    return hasCareer || (scan.pageHint && (names && contact || splitContacts || resumeField || siteMatch || hasPlainQuestion));
   });
   const resolved = new Map<string, Entry>();
   const awardSuggestions = new Map<string, Entry>();
@@ -521,7 +536,10 @@ export function makeFillPlan(scan: Scan, profile: Profile, today = new Date(), s
     // Reuse blank rows first. A partially identified record could already be
     // the missing entry; do not append another copy until it is resolved.
     const titleKey = entryTitleKeys[kind];
-    const empty=scan.pageHint && scan.emptySections?.includes(kind) && !mapped.some(field=>field.kind===kind || field.aggregate===kind);
+    // A separate work-history opt-out is not an internship row.
+    const empty=scan.pageHint && scan.emptySections?.includes(kind) && !mapped.some(field=>
+      (field.kind===kind || field.aggregate===kind) && !(kind==='internship' && field.type==='checkbox' &&
+        /^(?:无|没有)(?:正式)?工作经历$/.test(field.label.trim())));
     if (scan.adders?.[kind] && (rows.length || empty) && matches.size === rows.length &&
         rows.every(row => row.filter(f => f.key === titleKey).length === 1 && new Set(row.map(f => f.key)).size === row.length)) {
       const used = new Set(matches.values());

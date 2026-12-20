@@ -66,6 +66,7 @@ export function surroundingRow(node:Element) {
 }
 
 const controls = 'input:not([type=hidden]),select,textarea,[role=combobox],[role=listbox],[role=radio]';
+export const personalHeading=/^(?:个人(?:基本)?信息|基本(?:资料|信息)|基础信息|个人资料|personal (?:details|information)|basic information)$/i;
 // Many form builders use ordinary divs for section titles, with an optional
 // hint next to the title. Do not treat the first input label as a section.
 export function plainHeading(box:Element) {
@@ -75,6 +76,7 @@ export function plainHeading(box:Element) {
   const title=(head.firstChild?.textContent || head.textContent || '').trim()
     .replace(/\s*[-–—#第]?\s*\d+\s*(?:[（(][^()（）]*[）)])?$/,'').trim();
   if (title==='项目') return '项目经历';
+  if (personalHeading.test(title)) return title;
   return /^(?:教育经历|教育背景|工作\/实习经历|工作经历|实习经历|项目经历|项目经验|校园经历|语言水平|语言能力|荣誉|竞赛|论文|证书|奖学金|紧急联系人|家庭成员|推荐人|education|work experience|projects|languages|publications|honors)$/i.test(title) ? title : '';
 }
 
@@ -99,7 +101,47 @@ export function groupCards(fields:ScannedField[], elementOf:(f:ScannedField)=>El
   }
 }
 const cleanLabel = (raw:string) => raw.trim().replace(/^[*＊\s]+|[：:*＊\s]+$/g,'').trim();
+// One shared label can hide the start/end placeholders. Require both roles
+// in a single pair. Never choose a direction from the order of the inputs.
+export function dateRangeLabel(node:Element, label:string) {
+  if (node.tagName!=='INPUT' || !/^(?:在校时间|就读时间|教育时间|工作时间|任职时间|实习时间|项目时间|起止(?:日期|时间|年月)|时间范围|日期范围|date range|dates?)$/i.test(label)) return;
+  const side=(el:Element)=>{
+    const hint=(el.getAttribute('aria-label') || el.getAttribute('placeholder') || '').trim()
+      .replace(/^(?:请选择|请输入|请填写)/,'').replace(/[\s（(]*YYYY.*$/i,'').trim();
+    if (/^(?:开始|起始|入学|入职)(?:日期|时间|年月)?$|^(?:start(?: date)?|from)$/i.test(hint)) return '开始时间';
+    if (/^(?:结束|截止|毕业|离职)(?:日期|时间|年月)?$|^(?:end(?: date)?|to)$/i.test(hint)) return '结束时间';
+  };
+  const own=side(node);
+  if (!own) return;
+  for(let box=node.parentElement;box && !box.matches('form,body,html');box=box.parentElement) {
+    const pair=box.querySelectorAll('input:not([type=hidden]),select,textarea');
+    if (pair.length<2) continue;
+    if (pair.length!==2 || ![...pair].every(el=>el.matches('input:not([type]),input[type=text],input[type=month],input[type=date]'))) return;
+    const other=side(pair[0]===node ? pair[1] : pair[0]);
+    if (other && other!==own) return own;
+    return;
+  }
+}
 export const generic = (value:string) => /^(?:filter select|search|选择|搜索|请输入|请选择|select|search input|select input|请选择或输入)?$/i.test(value.trim());
+
+// Paired calendar widgets expose two otherwise anonymous text editors.
+// Only the range component itself gives these editors a defined order.
+export function monthRange(node:Element) {
+  const wrapper=node.closest('[class*="date-range-picker-wrapper"]');
+  if (!wrapper || !node.closest('[class*="date-range-picker-input"]')) return;
+  const pair=[...wrapper.querySelectorAll<HTMLInputElement>('input:not([type=hidden])')];
+  if (pair.length!==2 || !pair.includes(node as HTMLInputElement) ||
+      pair.some(el=>el.type!=='text' || !el.closest('[class*="date-range-picker-input"]') ||
+        el.closest('[class*="date-range-picker-wrapper"]')!==wrapper)) return;
+  const label=wrapper.closest('.ud-formily-item,.form-item,.form-group')?.querySelector('[class*="item-label"] label,label:not(:has(input))');
+  const prompt=nearbyPrompt(wrapper);
+  const title=cleanLabel(label?.textContent || prompt.label);
+  if (!/^(?:起止时间|起止年月|在校时间|就读时间|实习时间|项目时间|任职时间|时间范围|date range)$/i.test(title)) return;
+  const explicit=dateRangeLabel(node,title);
+  if (!explicit && pair.some(el=>el.getAttribute('aria-label') || el.placeholder)) return;
+  const required=prompt.required || /[*＊]/.test(label?.closest('[class*="item-label"]')?.textContent || '');
+  return {label:explicit || (node===pair[0]?'开始时间':'结束时间'),required};
+}
 // A field's label may sit outside both the search input and its counter.
 // Only use a sibling label belonging to this control, never a neighbouring row.
 export function fieldPrompt(node:Element) {
@@ -135,7 +177,7 @@ export function nearbyPrompt(node: Element) {
   return {label:fallback,required};
 }
 
-export const choiceRoot='[role=combobox],[aria-haspopup=listbox],[role=button]:has(input:not([type=hidden])),[class*="select-mode-single"] > [class*="select-selection"]';
+export const choiceRoot='[role=combobox],[aria-haspopup=listbox],[role=button]:has(input:not([type=hidden])),[class*="select-mode-single"] > [class*="select-selection"],.ud__select__selector:has(input[role=combobox][readonly])';
 export function choiceLabel(node:HTMLElement, label:string) {
   // A level selector and a lab-name editor can sit inside separate wrappers
   // under the same label. A disabled editor is still evidence of the pair.

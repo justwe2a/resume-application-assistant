@@ -55,3 +55,15 @@ test('only a verified empty section on a recruitment page can initiate a first a
   assert.equal(run({emptySections:['project']}).length,1);
   assert.equal(run({emptySections:['project'],fields:[field('项目名称',{kind:'project',current:'其他项目'})]}).length,0);
 });
+
+test('a work opt-out cannot suppress an independent empty internship or override an internship opt-out',()=>{
+  const profile={personal:{},entries:[{id:'work',kind:'internship',values:{company:'样例科技'}}]};
+  const check=(label,verified=true)=>{
+    const toggle=field(label,{kind:'internship',type:'checkbox',current:'on'});
+    return makeFillPlan({...scan([toggle]),adders:{internship:'add'},emptySections:verified?['internship']:[]},profile);
+  };
+  assert.equal(check('没有工作经历').additions[0].entryId,'work');
+  assert.deepEqual(check('没有工作经历').actions,[]);
+  assert.deepEqual(check('没有实习经历').additions,[]);
+  assert.deepEqual(check('没有工作经历',false).additions,[]);
+});

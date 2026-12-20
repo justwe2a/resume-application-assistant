@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>校园招聘月份范围测试</title>
+<form>
+  <section id="edu"><h2>教育经历</h2></section>
+  <section><h2>工作经历</h2><label><input type="checkbox" checked>没有工作经历</label></section>
+  <section id="intern"><h2>实习经历</h2><button type="button" id="add">添加</button></section>
+  <section id="project"><h2>项目经历</h2></section>
+  <button>提交简历</button>
+</form>
+<script>
+const counters={added:0,submitted:0,months:0,levels:0,wrong:0};
+window.counters=counters;
+document.querySelector('form').onsubmit=e=>{e.preventDefault();counters.submitted++};
+const field=(title,content)=>'<div class="ud-formily-item"><div class="ud-formily-item-label"><span><label>'+
+  title+'</label>*</span></div><div class="ud-formily-item-control">'+content+'</div></div>';
+const single=field('学历','<div class="ud__select__selector"><input type="search" role="combobox" readonly><span></span></div>');
+const month='<div class="throne-biz-date-range-picker-input"><label><input></label></div>';
+const pair=field('起止时间','<div class="throne-biz-date-range-picker-wrapper">'+month+' – '+month+'</div>');
+for (const title of ['甲大学','乙大学']) document.querySelector('#edu').insertAdjacentHTML('beforeend',
+  '<div><label>学校名称<input value="'+title+'"></label>'+single+pair+'</div>');
+for (const title of ['项目甲','项目乙','项目丙']) document.querySelector('#project').insertAdjacentHTML('beforeend',
+  '<div><label>项目名称<input value="'+title+'"></label>'+pair+'</div>');
+document.querySelector('#add').onclick=e=>{
+  counters.added++;
+  e.target.insertAdjacentHTML('beforebegin','<div><label>公司名称<input></label><label>职位名称<input></label>'+
+    pair+'<label>描述<textarea></textarea></label></div>');
+};
+for(const selector of document.querySelectorAll('.ud__select__selector')) selector.onclick=()=>{
+  const popup=document.createElement('div');
+  popup.className='ud__select__list__menu';
+  popup.innerHTML='<div class="rc-virtual-list-holder-inner"></div>';
+  for (const label of ['博士','硕士','本科']) {
+    const row=document.createElement('div');
+    row.innerHTML='<div><span>'+label+'</span></div>';
+    row.firstChild.onclick=()=>{selector.querySelector('span').textContent=label;counters.levels++;popup.remove()};
+    popup.firstChild.append(row);
+  }
+  document.body.append(popup);
+};
+document.addEventListener('click',e=>{
+  if(!e.target.matches('.throne-biz-date-range-picker-input input')) return;
+  let year=2026;
+  const panel=document.createElement('div');
+  function render(){
+    panel.innerHTML='<div class="ud__picker-panel-header"><div>'+year+'年<button type="button" class="ud__picker-panel-header-collapse"></button></div>'+
+      '<div class="ud__picker-panel-header-inner"><button type="button"></button><button type="button"></button></div></div>';
+    const [collapse,prev,next]=panel.querySelectorAll('button');
+    collapse.onclick=()=>counters.wrong++;
+    prev.onclick=()=>{year--;render()};
+    next.onclick=()=>{year++;render()};
+    for(let m=1;m<=12;m++){
+      const cell=document.createElement('div');
+      cell.className='ud__picker-month-panel-cell';
+      const value=String(m).padStart(2,'0');
+      cell.textContent=value+'月';
+      cell.onclick=()=>{e.target.value=year+'-'+value;counters.months++;panel.remove()};
+      panel.append(cell);
+    }
+  }
+  render();
+  document.body.append(panel);
+});
+</script>

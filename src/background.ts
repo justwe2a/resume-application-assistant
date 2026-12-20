@@ -67,7 +67,7 @@ async function fill(tabId: number, selection?: SupplementSelection, mode:boolean
       const [injection] = await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
       documentId = injection.documentId;
     } catch {
-      throw new Error('无法访问该页面。请在网申标签页点击浏览器工具栏里的扩展图标，再试一次。');
+      throw new Error('助手未能读取当前标签页。切换网站后，请在网申页点一次浏览器工具栏的「网申简历助手」图标，再点「检查本页」。');
     }
     const scanForm = () => chrome.tabs.sendMessage<unknown, Scan>(tabId, { type: 'scan' }, { documentId });
     let scan = await scanForm();
@@ -83,9 +83,11 @@ async function fill(tabId: number, selection?: SupplementSelection, mode:boolean
     };
     let plan = buildPlan(scan);
     if (mode==='menus') {
-      const targets=new Map(scan.fields.filter(f=>f.widget==='choice' && !f.blocked &&
-        (!f.kind || ['education','language'].includes(f.kind)) &&
-        ['idType','department','studyMode','labLevel','language','proficiency'].includes(profileFieldKey(f.kind || 'personal',f.label) || ''))
+      const targets=new Map(scan.fields.filter(f=>!f.blocked && (
+        (f.widget==='period' && f.kind && ['education','internship','project'].includes(f.kind) &&
+          ['startDate','endDate'].includes(profileFieldKey(f.kind,f.label) || '')) ||
+        (f.widget==='choice' && (!f.kind || ['education','language'].includes(f.kind)) &&
+        ['idType','level','department','studyMode','labLevel','language','proficiency'].includes(profileFieldKey(f.kind || 'personal',f.label) || ''))))
         .map(f=>[f.id,f]));
       const actions=plan.actions.filter(a=>targets.has(a.id) && !targets.get(a.id)?.current);
       const checks=await chrome.tabs.sendMessage<unknown,Record<string,import('./interactive.ts').MenuCheck>>(tabId,
@@ -97,7 +99,7 @@ async function fill(tabId: number, selection?: SupplementSelection, mode:boolean
       });
       return {preview:true,items,documentId,scanId:scan.scanId,archiveRevision:archive.revision,tabId,skippedFrames:scan.skippedFrames,
         elapsed:Math.round(performance.now()-time),remainingSupplements:[],remainingAwards:[],additions:[],
-        notice:items.length?'已核对证件类型、教育和语言下拉框。仅展开空白项，未搜索或填写。':'未发现可检查的组合下拉框。'};
+        notice:items.length?'已检查下拉框和起止月份。只展开空白项，未选择或填写。':'未发现可检查的下拉框或起止月份。'};
     }
     const origin = scan.origin;
     const added: string[] = [];
@@ -223,6 +225,36 @@ async function fill(tabId: number, selection?: SupplementSelection, mode:boolean
         }
       }
     }
+    // Some forms only mount graduation after the school/level is selected.
+    // Re-plan once for those rows only. Never replay unrelated actions.
+    if (!preview && !addOnly) {
+      const anchors = plan.items.filter(({id, edit}) => results[id] === true && edit?.kind === 'education'
+        && edit.entryId && (edit.key === 'school' || edit.key === 'level')).map(item => ({
+          id: item.id, entry: item.edit!.entryId, field: scan.fields.find(f => f.id === item.id)!
+        })).filter(({field}) => !scan.fields.some(f => f.formId === field.formId && f.groupId === field.groupId
+          && profileFieldKey('education', f.label) === 'endDate'));
+      if (anchors.length) {
+        const before = scan;
+        scan = await scanForm();
+        if (!scan?.scanId || scan.origin !== before.origin) throw new Error('教育信息页面已变化，请重新检查。');
+        await stillCurrent();
+        const next = buildPlan(scan);
+        const dates = next.items.filter(item => {
+          if (item.edit?.kind !== 'education' || item.edit.key !== 'endDate' || before.fields.some(f => f.id === item.id)) return false;
+          const field = scan.fields.find(f => f.id === item.id);
+          return field && !field.current && anchors.some(anchor => anchor.entry === item.edit!.entryId
+            && anchor.field.formId === field.formId && anchor.field.groupId === field.groupId
+            && scan.fields.some(f => f.id === anchor.id && f.current && f.groupId === field.groupId && f.formId === field.formId)
+            && next.items.some(row => row.id === anchor.id && row.status === 'existing'));
+        });
+        plan.items.push(...dates);
+        const actions = next.actions.filter(action => dates.some(item => item.id === action.id));
+        if (actions.length) {
+          for (const action of actions) tried.add(action.id);
+          Object.assign(results, await chrome.tabs.sendMessage(tabId, { type: 'apply', scanId: scan.scanId, actions }, {documentId}));
+        }
+      }
+    }
     const items = plan.items.map(item => {
       if (!tried.has(item.id)) return item;
       if (targetIds && !targetIds.has(item.id)) return { ...item, detail: '本次仅填写新增记录，此项未改动' };
@@ -238,7 +270,12 @@ async function fill(tabId: number, selection?: SupplementSelection, mode:boolean
     const notice = skipped.size ? '未能确认新增的' + [...skipped].map(k=>kindLabels[k]).join('、') + '栏，请手动核对。其他已匹配项继续填写。'
       : targetIds ? '已添加「' + added[0] + '」，已回读 ' +
       items.filter(row => targetIds.has(row.id) && row.status === 'filled').length + ' / ' + targetIds.size + ' 项。'
-      : added.length ? '已添加 ' + added.length + ' 条记录，请核对填写结果。' : undefined;
+      : added.length ? '已添加 ' + added.length + ' 条记录，请核对填写结果。'
+      : plan.actions.length || plan.additions.length ? undefined
+      : scan.hasEdit ? '页面上有「编辑」或「修改」入口。若要填写的部分仍在展示简历，请先展开该部分的编辑框，再点「检查本页」。'
+      : items.length || scan.skippedFrames ? undefined
+      : scan.fields.length ? '检测到表单控件，但未能确认可填的网申字段。请检查是否已进入简历编辑区。'
+      : '未检测到可编辑的输入框。请确认页面已加载，并打开要填写的简历区块。';
     return { preview, items, documentId, scanId: scan.scanId, archiveRevision: archive.revision, tabId, skippedFrames: scan.skippedFrames, elapsed: Math.round(performance.now() - time), remainingSupplements, remainingAwards: plan.remainingAwards, additions:plan.additions, notice };
   } finally {
     fillingTabs.delete(tabId);

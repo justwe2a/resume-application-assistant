@@ -3,8 +3,8 @@ import { kindOf, matchingOption, privateField, profileFieldKey, publishedScope, 
 import type { WriteResults } from './messages.ts';
 import { entryTitleKeys, isSupplement, type Kind, type SupplementKind } from './profile.ts';
 import { addButtons } from './repeat.ts';
-import { choiceLabel, choiceRoot, compositeIdentity, fieldPrompt, generic, groupCards, nearbyPrompt, plainHeading, structure, surroundingRow } from './structure.ts';
-import { blurEditor, choose, focusEditor, monthControl, periodParts, readSurface, setPeriod, selectYear, surfaceValid, visible, type Surface } from './interactive.ts';
+import { choiceLabel, choiceRoot, compositeIdentity, dateRangeLabel, fieldPrompt, generic, groupCards, monthRange, nearbyPrompt, personalHeading, plainHeading, structure, surroundingRow } from './structure.ts';
+import { blurEditor, choose, focusEditor, inspectMonth, monthControl, periodParts, readSurface, setPeriod, selectYear, surfaceValid, visible, type Surface } from './interactive.ts';
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 type AuiWidget = { kind: WidgetKind; root: HTMLElement; radios?: HTMLInputElement[] };
@@ -51,6 +51,7 @@ function labelOf(node: Control, widget?: AuiWidget) {
 function scopes(node: HTMLElement, label: string) {
   let parent: Element | null = node.parentElement;
   let context = '';
+  let personalBlock:Element|undefined;
   let group: Element | undefined;
   const kind = kindOf(label);
   let supplement: { kind: SupplementKind; group: Element; context: string; blocked: boolean } | undefined;
@@ -64,10 +65,11 @@ function scopes(node: HTMLElement, label: string) {
     if (isSupplement(section) && !supplement) supplement = { kind: section, group: group || parent, context: title, blocked: false };
     if (supplement?.kind === 'publication' && publishedScope.test(title)) supplement.context = title;
     if (section && !isSupplement(section) && !supplement) return { kind: section, group: group || parent, context: title, blocked: false };
+    if (!context && personalHeading.test(title)) personalBlock=parent;
     if (!context && title) context = title;
     parent = parent.parentElement;
   }
-  return supplement || { kind, group: group || node.closest('form') || node.ownerDocument.body, context, blocked: false };
+  return supplement || { kind, group: group || node.closest('form') || node.ownerDocument.body, context, blocked: false, personalBlock };
 }
 
 function isSelect(node: Control): node is HTMLSelectElement { return node.tagName === 'SELECT'; }
@@ -173,6 +175,8 @@ export function scanPage(): { scan: Scan; cache: ScanState } {
     for (const node of root.querySelectorAll<HTMLElement>(':is('+choiceRoot+'):not(input,select,textarea)')) {
       if (!visible(node) || node.closest(ignored+',.el-select,.ant-select,.aui-select') ||
           node.parentElement?.closest(choiceRoot) || node.querySelector('select')) continue;
+      if (node.matches('.ud__select__selector') && (node.matches('[class*="-multiple"],[class*="-disabled"]') ||
+        node.querySelector(':disabled,[aria-disabled=true],[aria-readonly=true],[aria-multiselectable=true]'))) continue;
       if (node.matches('[role=button]') && (node.querySelectorAll('input:not([type=hidden])').length!==1 ||
           node.querySelector('textarea,input:not([type=text],[type=search],[type=hidden],[type=tel],[type=combobox],:not([type]))') ||
           node.closest('a,button,[formaction]'))) continue;
@@ -216,10 +220,16 @@ export function scanPage(): { scan: Scan; cache: ScanState } {
       let widget = auiWidget(node);
       if (widget === 'skip') continue;
       const indexed=structure(node);
+      const range=!widget && !disabled && node.tagName==='INPUT' && monthRange(node);
+      if (range) {
+        addSurface({node,kind:'period'},range.label,range.required || node.required || node.getAttribute('aria-required')==='true',indexed);
+        continue;
+      }
       const yearInput=!widget && node.tagName==='INPUT' && ['text','number','search'].includes(node.type) &&
         (/^YYYY$/i.test(node.getAttribute('placeholder')?.trim() || '') || indexed.label==='获奖年份');
       const path=yearInput && !indexed.kind ? surroundingRow(node) || indexed : indexed;
-      const { label: rawLabel, marked, labelMask } = labelOf(node, widget);
+      const { label: sharedLabel, marked, labelMask } = labelOf(node, widget);
+      const rawLabel=(!widget && dateRangeLabel(node,sharedLabel)) || sharedLabel;
       const hint=/^(?:如无|若无|没有.{0,8}请|例如|例[：:]|建议填写|你的真实姓名)/.test(rawLabel);
       const outer=fieldPrompt(node);
       const prompt=outer || ((!widget || widget.kind==='menu-select') && (yearInput || generic(rawLabel) || hint || node.hasAttribute('readonly'))
@@ -228,6 +238,20 @@ export function scanPage(): { scan: Scan; cache: ScanState } {
         label && profileFieldKey(path.kind || 'personal',label)?.endsWith('Date'));
       if (yearLabel) widget={kind:'year',root:node};
       const readOnly = node.hasAttribute('readonly') && (!widget || widget.kind === 'aui-date');
+      // Single calendar inputs can switch readonly on first focus. Writing
+      // their text buffer does not select a date in the underlying form.
+      const calendar=!widget && !disabled && node.tagName==='INPUT' && node.type==='text' &&
+        node.closest('.ant-picker,.rc-picker');
+      if (calendar && !calendar.matches('.ant-picker-range,.rc-picker-range,[class*="picker-disabled"]') &&
+          calendar.querySelectorAll('input:not([type=hidden])').length===1) {
+        const label=generic(rawLabel) ? indexed.label || prompt?.label : rawLabel;
+        const format=labelMask || dateMask([node.getAttribute('data-date-format'),node.getAttribute('data-format'),
+          node.getAttribute('placeholder'),node.getAttribute('aria-label')].join(' '));
+        if (label && !format?.includes('D') && /^(?:入学|毕业|预计毕业|毕业或预计毕业|开始|结束|获奖|获得|入职|离职|实习开始|实习结束|项目开始|项目结束)(?:时间|日期|年月)$/.test(label)) {
+          addSurface({node,kind:'period'},label,marked || !!prompt?.required || node.required || node.getAttribute('aria-required')==='true',indexed);
+          continue;
+        }
+      }
       if (readOnly && !widget && node.tagName==='INPUT' && !disabled && !node.closest('[role=combobox],.el-date-editor,.ant-picker,.aui-form-item')) {
         const label=indexed.label || (generic(rawLabel) ? prompt?.label : rawLabel);
         if (label && /^(?:入学|毕业|预计毕业|开始|结束|获奖|获得|发表|入职|离职|实习开始|实习结束|项目开始|项目结束|颁发|考试)(?:时间|日期|年月)$/.test(label)) {
@@ -245,7 +269,8 @@ export function scanPage(): { scan: Scan; cache: ScanState } {
       if (!widget && !readOnly && node.tagName==='INPUT' && node.type==='text' &&
           /(?:日期|时间|年月)$/.test(original) && node.closest('[class$="-date-picker"],[class*="-date-picker "]'))
         widget={kind:'aui-date',root:node};
-      const { kind:inferred, group, context, blocked } = scopes(node, original);
+      const scope=scopes(node,original);
+      const { kind:inferred, group, context, blocked } = scope;
       const kind=path.kind || inferred;
       // Read locked language names as row identifiers, never as writable fields.
       const lockedLanguage = (disabled || readOnly) && kind === 'language'
@@ -259,6 +284,8 @@ export function scanPage(): { scan: Scan; cache: ScanState } {
       if (lockedLab) lockedLabNames.add(id);
       if (disabled && !lockedLab && !lockedLanguage && !lockedBirth && profileFieldKey('personal', label) !== 'idType') continue;
       const form = node.form || node.ownerDocument.body;
+      const personalBlock=node.form && !kind && 'personalBlock' in scope && scope.personalBlock && !blocked
+        && ['name','phone','email'].includes(profileFieldKey('personal',label) || '') ? scope.personalBlock : undefined;
       const passwordForm = !!node.form?.querySelector('input[type="password"],input[autocomplete="one-time-code"]');
       const options = widget?.radios ? radioOptions(widget) : isSelect(node) ? Array.from(node.options).filter(item => !item.disabled && !item.closest('optgroup[disabled]') && !item.hidden).map(option => ({ label: option.text, value: option.value })) : undefined;
       const type = node.getAttribute('role') === 'combobox' && node.tagName === 'INPUT' ? 'combobox' : node.type;
@@ -274,7 +301,8 @@ export function scanPage(): { scan: Scan; cache: ScanState } {
       fields.push({ id, label, mask, name: node.name, autocomplete, type, context, kind, widget: widget?.kind,
         validation: current && (widget?.kind === 'aui-select' || widget?.kind === 'aui-date') && errorState(node) ? (disabled ? 'locked' : 'invalid') : undefined,
         linked: widget?.kind === 'aui-linked-select' ? linkedInputs(widget.root).map(input => input.value.trim()) : undefined,
-        formId: idFor(form), groupId: path.group || idFor(group), current: (sensitive || idNumber || lockedBirth) && current ? '•••' : current,
+        formId: idFor(form), contactSection: personalBlock ? idFor(personalBlock) : undefined,
+        groupId: path.group || idFor(group), current: (sensitive || idNumber || lockedBirth) && current ? '•••' : current,
         required: node.required || node.getAttribute('aria-required') === 'true' || marked || !!prompt?.required || !!composite,
         blocked: blocked || sensitive || (readOnly && !lockedLanguage && !lockedBirth) || (isSelect(node) && node.multiple) || (type === 'radio' && !widget?.radios), options,
         maxLength: isSelect(node) || widget?.radios ? -1 : node.maxLength });
@@ -367,7 +395,12 @@ export function scanPage(): { scan: Scan; cache: ScanState } {
     const related=education.filter(f=>f.formId===dept.formId && f.groupId===dept.groupId && profileFieldKey('education',f.label)==='major');
     if (related.length===1) majors.set(dept.id,surfaces.get(related[0].id)!);
   }
-  return { scan: { scanId: id, origin: location.origin, host: location.hostname, fields:scannedFields, pageHint, skippedFrames, adders, emptySections:[...empty], combinedAwards }, cache: { id, nodes, surfaces, buttons, majors } };
+  // Observe edit affordances without opening, saving or switching sections.
+  const hasEdit = pageHint && roots.some(root=>[...root.querySelectorAll<HTMLElement>('button,[role=button],a,[title],[aria-label],[class*="edit" i]')]
+    .some(el=>!el.closest('nav,header,[role=navigation],[hidden],[inert],[aria-hidden=true],:disabled,[aria-disabled=true]') &&
+      [el.getAttribute('aria-label'),el.getAttribute('title'),el.textContent].some(text=>
+        text && /^(?:编辑|修改)(?:简历|基本信息|个人信息|教育经历|项目经历|工作经历|实习经历)?$|^edit(?: resume| profile)?$/i.test(text.trim())) && visible(el)));
+  return { scan: { scanId: id, origin: location.origin, host: location.hostname, fields:scannedFields, pageHint, skippedFrames, hasEdit, adders, emptySections:[...empty], combinedAwards }, cache: { id, nodes, surfaces, buttons, majors } };
 }
 
 function setValue(node: Control, value: string, mode: 'commit' | 'search' = 'commit') {
@@ -836,7 +869,8 @@ async function apply(cache: ScanState, actions: LocalAction[], expected?: string
       const retained=surface.kind==='period' ? sameDate(action.value,shown)
         : !!matchingOption([{label:shown,value:'@row:0'}],action.selectedRank || action.value,action.key);
       const note=action.selectedRank && rankNote(action.value,shown);
-      verified[action.id]=typeof result==='string' ? result : result && retained && surfaceValid(surface.node)
+      verified[action.id]=typeof result==='string' ? result : result && retained && surfaceValid(surface.node) &&
+        !(surface.kind==='period' && surface.node.tagName==='INPUT' && errorState(surface.node as HTMLInputElement))
         ? (note?{rankNote:note}:true) : surface.kind==='period'?'日期未确认，请检查 '+action.value:'未确认选中结果，请核对网页';
       continue;
     }
@@ -921,10 +955,11 @@ if (!state.resumeApplicationContent && typeof chrome !== 'undefined' && chrome.r
         for (const action of message.actions) {
           if (cache!==snapshot || document.hidden) break;
           const surface=snapshot.surfaces.get(action.id);
-          if (!surface || surface.kind!=='choice' || !surface.node.isConnected || readSurface(surface)) continue;
+          if (!surface || !surface.node.isConnected || readSurface(surface)) continue;
           await revealControl(surface.node);
           if (!surface.node.isConnected || readSurface(surface)) continue;
-          const result=await choose(surface,action,waitForChange,nextPaint,true);
+          const result=surface.kind==='period' ? await inspectMonth(surface,action.value,waitForChange,nextPaint)
+            : await choose(surface,action,waitForChange,nextPaint,true);
           checks[action.id]=result || {matched:false,detail:'控件不可用'};
         }
         return checks;

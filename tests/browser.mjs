@@ -1057,6 +1057,26 @@ try {
     assert.equal(await website.evaluate(()=>window.submissions),0);
   }
   console.log('Delayed date commit, cleared end date recovery, two empty scholarship rows, confirmed name and scoped completion passed.');
+  // Only a full-page fill may follow a verified school into newly mounted
+  // dates. Do not fill the newly added start date or an existing end date.
+  for (const initial of ['', '2029-07']) {
+    await website.evaluate(saved => {
+      document.body.innerHTML='<form><section><h2>教育信息</h2><label>学校名称<input id="uni"></label></section><button>提交</button></form>';
+      document.querySelector('form').onsubmit=e=>{window.submissions++;e.preventDefault()};
+      document.querySelector('#uni').onchange=e=>{
+        e.target.closest('section').insertAdjacentHTML('beforeend','<label>毕业时间<input type="month" id="grad" value="'+saved+'"></label>'+
+          '<label>入学时间<input type="month" id="start"></label>');
+      };
+    },initial);
+    await runPanel('检查本页','检查结果');
+    assert.equal(await website.locator('#grad').count(),0);
+    await runPanel('填写本页','填写结果');
+    assert.equal(await website.locator('#uni').inputValue(),'远山大学');
+    assert.equal(await website.locator('#grad').inputValue(),initial || '2028-06');
+    assert.equal(await website.locator('#start').inputValue(),'');
+    assert.equal(await website.evaluate(()=>window.submissions),0);
+  }
+  console.log('Newly mounted graduation date scoped to the same school, existing values preserved.');
   const repeatUrl='https://jobs.example.invalid/repeat';
   const repeatHtml=await readFile(new URL('./fixtures/add-rows.html',import.meta.url),'utf8');
   const repeatProfile={personal:{},entries:[
@@ -1219,6 +1239,42 @@ try {
   assert.deepEqual(await rows('form input,form textarea'),['保留姓名','作品甲','内容甲','']);
   await panel.getByText(/未能确认新增的奖学金栏/).waitFor({timeout:3000});
   console.log('Unrecognised addition stayed isolated and original values survived.');
+  const profileView='https://jobs.example.invalid/resume/view';
+  await website.route(profileView,route=>route.fulfill({contentType:'text/html; charset=utf-8',
+    body:'<title>用户中心 | 社会招聘</title><section><h2>项目经历</h2><p>作品甲</p><button type="button">编辑</button></section>'}));
+  await website.goto(profileView);
+  await website.bringToFront();
+  await panel.getByText('用户中心 | 社会招聘',{exact:true}).waitFor({timeout:5000});
+  await website.evaluate(()=>{window.clicked=0;document.addEventListener('click',()=>window.clicked++);});
+  await runPanel('检查本页','检查结果');
+  await panel.getByText(/请先展开该部分的编辑框/).waitFor({timeout:3000});
+  assert.equal(await website.evaluate(()=>window.clicked),0);
+  console.log('Preview identifies display-only sections without clicking edit.');
+  const pairedUrl='https://jobs.example.invalid/paired-months';
+  const pairedHtml=await readFile(new URL('./fixtures/paired-months.html',import.meta.url),'utf8');
+  const pairedProfile={personal:{},entries:[
+    {id:'a',kind:'education',values:{school:'甲大学',level:'硕士研究生',startDate:'2024-09',endDate:'2027-06'}},
+    {id:'b',kind:'education',values:{school:'乙大学',level:'本科',startDate:'2020-09',endDate:'2024-06'}},
+    {id:'c',kind:'internship',values:{company:'样例科技',role:'研发实习生',description:'实习内容',startDate:'2025-06',endDate:'2025-09'}},
+    ...['项目甲','项目乙','项目丙'].map((name,i)=>({id:'pair'+i,kind:'project',values:{name,startDate:'2026-0'+(i+1),endDate:'2026-0'+(i+1)}})),
+  ]};
+  await archive.evaluate(profile=>chrome.storage.local.set({resumeArchive:{revision:150,profile}}),pairedProfile);
+  await website.route(pairedUrl,route=>route.fulfill({contentType:'text/html; charset=utf-8',body:pairedHtml}));
+  await website.goto(pairedUrl);
+  await website.bringToFront();
+  await panel.getByText('校园招聘月份范围测试',{exact:true}).waitFor({timeout:5000});
+  await runPanel('填写本页','填写结果');
+  const counts=()=>website.evaluate(()=>window.counters);
+  assert.deepEqual(await counts(),{added:1,submitted:0,levels:2,months:12,wrong:0});
+  assert.deepEqual(await website.locator('.ud__select__selector span').allTextContents(),['硕士','本科']);
+  assert.deepEqual(await rows('.throne-biz-date-range-picker-input input'),pairedProfile.entries.flatMap(e=>[e.values.startDate,e.values.endDate]));
+  assert.deepEqual(await rows('#intern input,#intern textarea'),['样例科技','研发实习生','2025-06','2025-09','实习内容']);
+  assert.equal(await website.locator('input[type=checkbox]').isChecked(),true);
+  await runPanel('检查本页','检查结果');
+  assert.equal((await getCounts())[1],'0');
+  await runPanel('填写本页','填写结果');
+  assert.deepEqual(await counts(),{added:1,submitted:0,levels:2,months:12,wrong:0});
+  console.log('One fill: two virtual degrees, twelve months, one added internship and no duplicate or submit.');
   ready = true;
 } catch (error) {
   console.error(error);

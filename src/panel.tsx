@@ -226,7 +226,7 @@ function Panel() {
         </button>)}
       <div className="status-tabs" aria-label="筛选结果">{statuses.map(status => <button key={status} className={filter === status ? 'selected' : ''} aria-pressed={filter === status} onClick={() => setFilter(status)}>{statusNames[status]} <strong>{count(status)}</strong></button>)}</div>
       {report.skippedFrames > 0 && <p className="feedback warning">有 {report.skippedFrames} 个嵌入区块无法访问，请在网页中核对。</p>}
-      {!report.items.length && <p className="muted">当前页没有找到可填写的网申字段。</p>}
+      {!report.items.length && !report.notice && !report.skippedFrames && !report.additions.length && <p className="muted">当前页没有找到可填写的网申字段。</p>}
       {!!report.items.length && !results.length && <p className="muted">这个状态下没有字段。</p>}
       {!!report.remainingSupplements.length && <details className="excerpt"><summary>{report.remainingSupplements.length} 条论文或技能待填写</summary><ul>{report.remainingSupplements.map((title, index) => <li key={index}>{title}</li>)}</ul></details>}
       {!!report.additions.length && <button className="button secondary" disabled={busy} onClick={()=>void fill(false,undefined,true)}>仅填现有行，不新增记录</button>}

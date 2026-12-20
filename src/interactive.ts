@@ -236,9 +236,13 @@ export async function choose(surface:Surface,action:FillAction & {selectedRank?:
   const root=node.getRootNode() as Document|ShadowRoot;
   const roots=root===doc?[doc]:[root,doc];
   const composite=node.matches('[role=button]');
-  const selector=composite ? optionSelector+','+listChoice : optionSelector;
+  const virtual=node.matches('.ud__select__selector');
+  const selector=virtual
+    ? '.ud__select__list__menu .rc-virtual-list-holder-inner > div,.ud__select__list__menu [role=option]'
+    : composite ? optionSelector+','+listChoice : optionSelector;
   const options = () => roots.flatMap(scope=>[...scope.querySelectorAll<HTMLElement>(selector)])
     .filter(el=>visible(el) && safe(el) && !el.closest('nav,[role=navigation],[role=tablist]') &&
+      (!virtual || !el.querySelector('[aria-disabled=true],[disabled],[class*="-disabled"],a[href],button,[formaction]')) &&
       !el.parentElement?.closest(selector) && !!token(el));
   const before=new Set(options());
   const candidates = () => {
@@ -302,7 +306,17 @@ export async function choose(surface:Surface,action:FillAction & {selectedRank?:
     return false;
   }
   if (action.key==='rank') action.selectedRank=selected.label;
-  press(target);
+  // Virtual lists can put a non-interactive positioning row around the
+  // option. Dispatch at its visible label so the option receives the click.
+  let hit=target;
+  if (virtual) {
+    const text=token(target);
+    const labels=[...target.querySelectorAll<HTMLElement>('span,div,[role=option]')]
+      .filter(el=>visible(el) && safe(el) && token(el)===text);
+    if (labels.some(el=>!el.contains(labels.at(-1)!))) { dismiss(node);return false; }
+    hit=labels.at(-1) || target;
+  }
+  press(hit);
   await paint();
   if (node.getAttribute('aria-expanded')==='true' || query===doc.activeElement) { dismiss(node); await paint(); }
   if (target.isConnected && visible(target) && composite) {
@@ -384,12 +398,13 @@ export async function selectYear(node:HTMLInputElement|HTMLSelectElement|HTMLTex
   return '已匹配 '+value+' 年，但网页未确认选择，请在年份面板核对';
 }
 
-// A read-only month input may open a year header and a grid of 12 buttons.
+// A month input may open a year header and 12 buttons or table cells.
 // Only act inside a newly opened, complete grid. Never click a form submitter.
-async function pickMonth(node:HTMLElement, year:number, month:number, wait:Wait, paint:()=>Promise<void>) {
+async function pickMonth(node:HTMLInputElement, year:number, month:number, wait:Wait, paint:()=>Promise<void>, mode:'inspect'|'select') {
   const doc=node.ownerDocument;
   const root=node.getRootNode() as Document|ShadowRoot;
-  const buttons=()=>[...new Set([root,doc])].flatMap(r=>[...r.querySelectorAll<HTMLElement>('button,[role=button]')])
+  const buttons=()=>[...new Set([root,doc])].flatMap(r=>[...r.querySelectorAll<HTMLElement>(
+    'button,[role=button],:is(.ant-picker-month-panel,.rc-picker-month-panel) td,[role=gridcell][title],.ud__picker-panel-header,.ud__picker-month-panel-cell')])
     .filter(el=>/^(?:\d{4}年|\d{1,2}月)$/.test(token(el)) && visible(el));
   const old=new Set(buttons());
   const grid=()=>{
@@ -421,8 +436,11 @@ async function pickMonth(node:HTMLElement, year:number, month:number, wait:Wait,
         controls=[...bar.querySelectorAll<HTMLElement>('button,[role=button]')].filter(visible);
         if (controls.length>=3) break;
       }
-      const arrow=controls[direction>0 ? 2 : 0];
-      if (controls.length!==3 || controls[1]!==head || !usable(arrow) ||
+      const separate=head.matches('.ud__picker-panel-header');
+      if (separate) controls=[...head.querySelectorAll<HTMLElement>('.ud__picker-panel-header-inner > button:not(.ud__picker-panel-header-collapse)')].filter(visible);
+      if (separate ? controls.length!==2 : controls.length!==3 || controls[1]!==head) return false;
+      const arrow=controls[direction>0 ? controls.length-1 : 0];
+      if (!usable(arrow) || doc.hidden ||
           !/^(?:[\uE000-\uF8FF‹›«»<>←→\s]*|上一年|下一年|上年|下年)$/.test(token(arrow)) || !node.isConnected || (node as HTMLInputElement).value) return false;
       arrow.click();
       await paint();
@@ -430,18 +448,35 @@ async function pickMonth(node:HTMLElement, year:number, month:number, wait:Wait,
       if (!panel) return '未能确认日期面板已切换到目标年份';
     }
     const cell=panel.cells[month-1];
-    if (!node.isConnected || (node as HTMLInputElement).value || panel.shown!==year || !usable(cell)) return false;
-    cell.click();
+    if (!safe(node) || doc.hidden || node.value || panel.shown!==year) return false;
+    if (!usable(cell)) return '网页未开放目标月份，请核对毕业或经历时间范围';
+    const title=yearMonthDay(cell.title);
+    if (title && (title.year!==year || title.month!==month || title.day)) return '月份标记与当前年份不一致，请手动核对';
+    const target=cell.querySelector<HTMLElement>('.ant-picker-cell-inner,.rc-picker-cell-inner') || cell;
+    if (!usable(target) || target.querySelector('a,button,[formaction]')) return false;
+    if (mode==='inspect') return true;
+    target.click();
     await paint();
+    await wait(doc,()=>readSurface({node,kind:'period'}) && surfaceValid(node) || !node.isConnected || undefined);
     return true;
   } finally { dismiss(node); }
+}
+
+export async function inspectMonth(surface:Surface,value:string,wait:Wait,paint:()=>Promise<void>):Promise<MenuCheck|false> {
+  const date=yearMonthDay(value);
+  const {node}=surface;
+  if (!date?.month || !node.matches('input') || !safe(node) || readSurface(surface)) return false;
+  const found=await pickMonth(node as HTMLInputElement,date.year,date.month,wait,paint,'inspect');
+  await paint();
+  if (found===true && !readSurface(surface)) return {matched:true,detail:'已核对月份面板，'+value+' 可选，未填写'};
+  return {matched:false,detail:typeof found==='string' ? found : '未能核对目标月份，请手动查看日历'};
 }
 
 export async function setPeriod(surface:Surface,value:string,wait:Wait,paint:()=>Promise<void>) {
   const {node}=surface;
   const date=yearMonthDay(value);
   if (!date?.month || !safe(node) || readSurface(surface)) return false;
-  if (node.matches('input[readonly]')) return pickMonth(node,date.year,date.month,wait,paint);
+  if (node.matches('input')) return pickMonth(node as HTMLInputElement,date.year,date.month,wait,paint,'select');
   const doc=node.ownerDocument;
   const root=node.getRootNode() as Document|ShadowRoot;
   const columns=()=>root===doc?dateColumns(doc):[...dateColumns(root),...dateColumns(doc)];
